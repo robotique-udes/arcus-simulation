@@ -21,7 +21,7 @@ class QCarInfoWidget : public QWidget
     static constexpr const char* RISK_TOPIC = "/pure_pursuit/trajectory_risk";
     static constexpr const char* SOCKET_STATUS_TOPIC = "/socket_adapter/status";
     static constexpr const float pi = 3.14159265359;
-
+  
 
   public:
 
