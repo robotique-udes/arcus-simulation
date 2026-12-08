@@ -74,6 +74,10 @@ ENV PYTHONPATH=/sim_ws/src/arcus/range_libc/pywrapper:${PYTHONPATH}
 
 RUN echo -e "b() { \n    source /opt/ros/humble/setup.bash\n    cd /sim_ws || exit \n   colcon build --packages-select range_libc --cmake-args -DWITH_CUDA=OFF \n colcon build --packages-select particle_filter --cmake-args -DWITH_CUDA=OFF \n colcon build "$@" --symlink-install\n    source install/local_setup.bash\n   \n}" >> ~/.bashrc
 
+RUN sed -i 's/#force_color_prompt=yes/force_color_prompt=yes/' ~/.bashrc && \
+    sed -i '/if \[ "$color_prompt" = yes \]; then/,/else/ s/\[01;32m\\\]/[01;35m\\]/; /if \[ "$color_prompt" = yes \]; then/,/else/ s/\[01;34m\\\]/[01;36m\\]/' ~/.bashrc
+
+
 # -----------------------------
 # Setup entrypoint
 # -----------------------------
