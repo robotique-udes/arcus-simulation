@@ -1,0 +1,3 @@
+[submodule "sim_ws/src/roboracer_sim"]
+	path = sim_ws/src/roboracer_sim
+	url = git@github.com:robotique-udes/roboracer_sim.git
