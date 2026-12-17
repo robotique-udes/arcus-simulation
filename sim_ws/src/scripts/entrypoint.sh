@@ -1,11 +1,7 @@
 #!/bin/bash
 # entrypoint.sh
 
-# Install f1tenth_gym if needed
-if ! python3 -c "import f110_gym" &> /dev/null; then
-    echo "Installing f1tenth_gym in editable mode..."
-    pip3 install -e /sim_ws/src/f1tenth_gym
-fi
+cd /sim_ws/src/roboracer_sim && uv sync
 
 python3 /sim_ws/src/arcus/range_libc/pywrapper/setup.py build_ext --inplace
 
