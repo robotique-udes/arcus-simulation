@@ -27,6 +27,9 @@ def _launch_setup(context, *_args, **_kwargs):
     track = LaunchConfiguration("track").perform(context)
     port = LaunchConfiguration("port").perform(context)
     host = LaunchConfiguration("host").perform(context)
+    viewer = LaunchConfiguration("viewer").perform(context).lower() in ("true", "1", "yes")
+    viewer_host = LaunchConfiguration("viewer_host").perform(context)
+    viewer_port = LaunchConfiguration("viewer_port").perform(context)
     lidar = LaunchConfiguration("lidar").perform(context).lower() in ("true", "1", "yes")
     lidar_preset = LaunchConfiguration("lidar_preset").perform(context)
     camera = LaunchConfiguration("camera").perform(context).lower() in ("true", "1", "yes")
@@ -53,6 +56,11 @@ def _launch_setup(context, *_args, **_kwargs):
         host,
         "--port",
         port,
+        "--viewer" if viewer else "--no-viewer",
+        "--viewer-host",
+        viewer_host,
+        "--viewer-port",
+        viewer_port,
         "--track",
         track,
         "--lidar" if lidar else "--no-lidar",
@@ -78,7 +86,10 @@ def _launch_setup(context, *_args, **_kwargs):
 
     sim_process = ExecuteProcess(
         cmd=worker_cmd,
-        additional_env={"PYTHONPATH": worker_pythonpath},
+        additional_env={
+            "PYTHONPATH": worker_pythonpath,
+            "MUJOCO_GL": os.environ.get("MUJOCO_GL", "egl"),
+        },
         output="screen",
     )
 
@@ -116,6 +127,9 @@ def generate_launch_description() -> LaunchDescription:
             ),
             DeclareLaunchArgument("host", default_value="127.0.0.1"),
             DeclareLaunchArgument("port", default_value="18765"),
+            DeclareLaunchArgument("viewer", default_value="true"),
+            DeclareLaunchArgument("viewer_host", default_value="0.0.0.0"),
+            DeclareLaunchArgument("viewer_port", default_value="8766"),
             DeclareLaunchArgument("lidar", default_value="true"),
             DeclareLaunchArgument("lidar_preset", default_value="f1tenth"),
             DeclareLaunchArgument("camera", default_value="true"),

@@ -284,7 +284,10 @@ class RoboRacerBridgeNode(Node):
                 self.get_logger().info("Connected to RoboRacer Sim worker.")
                 while not self._stop_event.is_set():
                     header, payload = recv_frame(sock)
-                    self._publish_frame(header, payload)
+                    try:
+                        self._publish_frame(header, payload)
+                    except Exception as exc:
+                        self.get_logger().error(f"Failed to publish frame: {exc}")
             except (OSError, EOFError):
                 if not logged_waiting and not self._stop_event.is_set():
                     self.get_logger().info(
