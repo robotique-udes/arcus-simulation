@@ -1,0 +1,488 @@
+"""ROS 2 bridge node connecting RoboRacer Sim to standard ROS 2 topics."""
+
+from __future__ import annotations
+
+import json
+import math
+import socket
+import threading
+import time
+from typing import Any
+
+import numpy as np
+import rclpy
+from ackermann_msgs.msg import AckermannDriveStamped
+from builtin_interfaces.msg import Time as TimeMsg
+from geometry_msgs.msg import PoseWithCovarianceStamped, TransformStamped, Twist
+from nav_msgs.msg import Odometry
+from rclpy.node import Node
+from rclpy.qos import QoSPresetProfiles
+from rosgraph_msgs.msg import Clock
+from sensor_msgs.msg import CameraInfo, Image, Imu, JointState, LaserScan
+from std_msgs.msg import Empty, Float32, String
+from std_srvs.srv import Trigger
+from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
+
+from roboracer_bridge.protocol import (
+    quat_wxyz_to_xyzw,
+    quat_xyzw_to_yaw,
+    recv_frame,
+    send_command,
+    twist_to_ackermann,
+)
+
+
+def make_camera_info(
+    stamp: TimeMsg,
+    frame_id: str,
+    width: int,
+    height: int,
+    fovy_deg: float,
+) -> CameraInfo:
+    """Build a pinhole ``CameraInfo`` message from vertical FOV in degrees."""
+    fy = float(height) / (2.0 * math.tan(math.radians(fovy_deg) / 2.0))
+    fx = fy
+    cx = float(width) / 2.0
+    cy = float(height) / 2.0
+
+    info = CameraInfo()
+    info.header.stamp = stamp
+    info.header.frame_id = frame_id
+    info.width = int(width)
+    info.height = int(height)
+    info.distortion_model = "plumb_bob"
+    info.d = [0.0, 0.0, 0.0, 0.0, 0.0]
+    info.k = [fx, 0.0, cx, 0.0, fy, cy, 0.0, 0.0, 1.0]
+    info.r = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+    info.p = [fx, 0.0, cx, 0.0, 0.0, fy, cy, 0.0, 0.0, 0.0, 1.0, 0.0]
+    return info
+
+
+class RoboRacerBridgeNode(Node):
+    """Full bidirectional ROS 2 bridge for RoboRacer Sim."""
+
+    def __init__(self) -> None:
+        super().__init__("roboracer_bridge")
+
+        self.declare_parameter("sim_host", "127.0.0.1")
+        self.declare_parameter("sim_port", 18765)
+        self.declare_parameter("drive_topic", "/drive")
+        self.declare_parameter("cmd_vel_topic", "/cmd_vel")
+        self.declare_parameter("enable_cmd_vel", True)
+        self.declare_parameter("cmd_timeout_sec", 0.5)
+        self.declare_parameter("wheelbase", 0.325)
+
+        self.declare_parameter("odom_frame", "odom")
+        self.declare_parameter("base_frame", "base_link")
+        self.declare_parameter("imu_frame", "imu_link")
+        self.declare_parameter("lidar_frame", "laser")
+        self.declare_parameter("camera_link_frame", "zed_camera_link")
+        self.declare_parameter("camera_optical_frame", "zed_camera_optical_frame")
+
+        self.declare_parameter("imu_offset_xyz", [-0.1555, 0.0, 0.052])
+        self.declare_parameter("lidar_offset_xyz", [0.1125, 0.0, 0.092])
+        self.declare_parameter("camera_offset_xyz", [0.171605, 0.0, 0.059929])
+
+        self.declare_parameter("publish_tf", True)
+        self.declare_parameter("publish_clock", False)
+
+        self._sim_host = str(self.get_parameter("sim_host").value)
+        self._sim_port = int(self.get_parameter("sim_port").value)
+        self._cmd_timeout = float(self.get_parameter("cmd_timeout_sec").value)
+        self._wheelbase = float(self.get_parameter("wheelbase").value)
+        self._publish_tf = bool(self.get_parameter("publish_tf").value)
+        self._publish_clock = bool(self.get_parameter("publish_clock").value)
+
+        self._odom_frame = str(self.get_parameter("odom_frame").value)
+        self._base_frame = str(self.get_parameter("base_frame").value)
+        self._imu_frame = str(self.get_parameter("imu_frame").value)
+        self._lidar_frame = str(self.get_parameter("lidar_frame").value)
+        self._camera_link_frame = str(self.get_parameter("camera_link_frame").value)
+        self._camera_optical_frame = str(self.get_parameter("camera_optical_frame").value)
+
+        sensor_qos = QoSPresetProfiles.SENSOR_DATA.value
+
+        # Publishers
+        self._odom_pub = self.create_publisher(Odometry, "/odom", 20)
+        self._imu_pub = self.create_publisher(Imu, "/imu/data", sensor_qos)
+        self._scan_pub = self.create_publisher(LaserScan, "/scan", sensor_qos)
+        self._rgb_pub = self.create_publisher(Image, "/camera/rgb/image_raw", sensor_qos)
+        self._rgb_info_pub = self.create_publisher(
+            CameraInfo, "/camera/rgb/camera_info", sensor_qos
+        )
+        self._depth_pub = self.create_publisher(
+            Image, "/camera/depth/image_rect_raw", sensor_qos
+        )
+        self._depth_info_pub = self.create_publisher(
+            CameraInfo, "/camera/depth/camera_info", sensor_qos
+        )
+        self._joint_pub = self.create_publisher(JointState, "/joint_states", 20)
+        self._telemetry_pub = self.create_publisher(String, "/roboracer/telemetry", 20)
+        self._speed_pub = self.create_publisher(Float32, "/roboracer/speed", 20)
+        self._clock_pub = (
+            self.create_publisher(Clock, "/clock", 20) if self._publish_clock else None
+        )
+
+        self._tf_broadcaster = TransformBroadcaster(self) if self._publish_tf else None
+        self._static_tf_broadcaster = (
+            StaticTransformBroadcaster(self) if self._publish_tf else None
+        )
+        if self._static_tf_broadcaster is not None:
+            self._publish_static_transforms()
+
+        # Subscriptions & Services
+        drive_topic = str(self.get_parameter("drive_topic").value)
+        self.create_subscription(AckermannDriveStamped, drive_topic, self._on_drive, 10)
+        if bool(self.get_parameter("enable_cmd_vel").value):
+            cmd_vel_topic = str(self.get_parameter("cmd_vel_topic").value)
+            self.create_subscription(Twist, cmd_vel_topic, self._on_cmd_vel, 10)
+        self.create_subscription(
+            PoseWithCovarianceStamped, "/initialpose", self._on_initial_pose, 10
+        )
+        self.create_subscription(Empty, "/roboracer/reset", self._on_reset_msg, 10)
+        self.create_service(Trigger, "/roboracer/reset", self._on_reset_srv)
+
+        # TCP client state
+        self._sock_lock = threading.Lock()
+        self._sock: socket.socket | None = None
+        self._stop_event = threading.Event()
+        self._last_cmd_time = 0.0
+        self._cmd_active = False
+
+        if self._cmd_timeout > 0.0:
+            self.create_timer(0.05, self._check_cmd_timeout)
+
+        self._client_thread = threading.Thread(
+            target=self._tcp_loop, name="roboracer-bridge-tcp", daemon=True
+        )
+        self._client_thread.start()
+        self.get_logger().info(
+            f"RoboRacer bridge started; connecting to sim at {self._sim_host}:{self._sim_port} "
+            f"(drive topic: {drive_topic})"
+        )
+
+    def _publish_static_transforms(self) -> None:
+        assert self._static_tf_broadcaster is not None
+        now = self.get_clock().now().to_msg()
+        transforms: list[TransformStamped] = []
+
+        def make_tf(
+            parent: str,
+            child: str,
+            xyz: list[float],
+            xyzw: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 1.0),
+        ) -> TransformStamped:
+            tf = TransformStamped()
+            tf.header.stamp = now
+            tf.header.frame_id = parent
+            tf.child_frame_id = child
+            tf.transform.translation.x = float(xyz[0])
+            tf.transform.translation.y = float(xyz[1])
+            tf.transform.translation.z = float(xyz[2])
+            tf.transform.rotation.x = xyzw[0]
+            tf.transform.rotation.y = xyzw[1]
+            tf.transform.rotation.z = xyzw[2]
+            tf.transform.rotation.w = xyzw[3]
+            return tf
+
+        imu_xyz = [float(v) for v in self.get_parameter("imu_offset_xyz").value]
+        lidar_xyz = [float(v) for v in self.get_parameter("lidar_offset_xyz").value]
+        cam_xyz = [float(v) for v in self.get_parameter("camera_offset_xyz").value]
+
+        transforms.append(make_tf(self._base_frame, self._imu_frame, imu_xyz))
+        transforms.append(make_tf(self._base_frame, self._lidar_frame, lidar_xyz))
+        transforms.append(make_tf(self._base_frame, self._camera_link_frame, cam_xyz))
+        # Optical frame: +Z forward, +X right, +Y down
+        transforms.append(
+            make_tf(
+                self._camera_link_frame,
+                self._camera_optical_frame,
+                [0.0, 0.0, 0.0],
+                (-0.5, 0.5, -0.5, 0.5),
+            )
+        )
+        self._static_tf_broadcaster.sendTransform(transforms)
+
+    def _send_to_sim(self, command: dict[str, Any]) -> bool:
+        with self._sock_lock:
+            sock = self._sock
+        if sock is None:
+            return False
+        try:
+            send_command(sock, command)
+            return True
+        except OSError:
+            return False
+
+    def _on_drive(self, msg: AckermannDriveStamped) -> None:
+        self._last_cmd_time = time.monotonic()
+        self._cmd_active = True
+        self._send_to_sim(
+            {
+                "type": "drive",
+                "steering": float(msg.drive.steering_angle),
+                "speed": float(msg.drive.speed),
+            }
+        )
+
+    def _on_cmd_vel(self, msg: Twist) -> None:
+        self._last_cmd_time = time.monotonic()
+        self._cmd_active = True
+        steering, speed = twist_to_ackermann(
+            msg.linear.x, msg.angular.z, self._wheelbase
+        )
+        self._send_to_sim({"type": "drive", "steering": steering, "speed": speed})
+
+    def _on_initial_pose(self, msg: PoseWithCovarianceStamped) -> None:
+        pose = msg.pose.pose
+        yaw = quat_xyzw_to_yaw(
+            pose.orientation.x,
+            pose.orientation.y,
+            pose.orientation.z,
+            pose.orientation.w,
+        )
+        self._send_to_sim(
+            {
+                "type": "place",
+                "x": float(pose.position.x),
+                "y": float(pose.position.y),
+                "yaw": yaw,
+            }
+        )
+
+    def _on_reset_msg(self, _msg: Empty) -> None:
+        self._send_to_sim({"type": "reset"})
+
+    def _on_reset_srv(
+        self, _request: Trigger.Request, response: Trigger.Response
+    ) -> Trigger.Response:
+        ok = self._send_to_sim({"type": "reset"})
+        response.success = ok
+        response.message = "Reset sent to simulator" if ok else "Simulator not connected"
+        return response
+
+    def _check_cmd_timeout(self) -> None:
+        if not self._cmd_active:
+            return
+        if time.monotonic() - self._last_cmd_time > self._cmd_timeout:
+            self._cmd_active = False
+            self._send_to_sim({"type": "drive", "steering": 0.0, "speed": 0.0})
+
+    def _tcp_loop(self) -> None:
+        logged_waiting = False
+        while not self._stop_event.is_set():
+            sock: socket.socket | None = None
+            try:
+                sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                sock.settimeout(2.0)
+                sock.connect((self._sim_host, self._sim_port))
+                sock.settimeout(None)
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                with self._sock_lock:
+                    self._sock = sock
+                logged_waiting = False
+                self.get_logger().info("Connected to RoboRacer Sim worker.")
+                while not self._stop_event.is_set():
+                    header, payload = recv_frame(sock)
+                    self._publish_frame(header, payload)
+            except (OSError, EOFError):
+                if not logged_waiting and not self._stop_event.is_set():
+                    self.get_logger().info(
+                        "Waiting for RoboRacer Sim worker (JAX compilation may take 15-40s on first run)..."
+                    )
+                    logged_waiting = True
+                time.sleep(0.5)
+            finally:
+                with self._sock_lock:
+                    if self._sock is sock:
+                        self._sock = None
+                if sock is not None:
+                    try:
+                        sock.close()
+                    except OSError:
+                        pass
+
+    def _stamp_from_header(self, header: dict[str, Any]) -> TimeMsg:
+        if self._publish_clock:
+            sim_time = float(header.get("sim_time", 0.0))
+            sec = int(sim_time)
+            nanosec = int((sim_time - sec) * 1e9)
+            stamp = TimeMsg(sec=sec, nanosec=nanosec)
+            assert self._clock_pub is not None
+            clock_msg = Clock()
+            clock_msg.clock = stamp
+            self._clock_pub.publish(clock_msg)
+            return stamp
+        return self.get_clock().now().to_msg()
+
+    def _publish_frame(self, header: dict[str, Any], payload: bytes) -> None:
+        stamp = self._stamp_from_header(header)
+        pos = header["position"]
+        qx, qy, qz, qw = quat_wxyz_to_xyzw(header["orientation_wxyz"])
+        v_body = header["linear_velocity_body"]
+        w_body = header["angular_velocity_body"]
+        a_body = header["linear_acceleration_body"]
+
+        # 1. Odometry
+        odom = Odometry()
+        odom.header.stamp = stamp
+        odom.header.frame_id = self._odom_frame
+        odom.child_frame_id = self._base_frame
+        odom.pose.pose.position.x = float(pos[0])
+        odom.pose.pose.position.y = float(pos[1])
+        odom.pose.pose.position.z = float(pos[2])
+        odom.pose.pose.orientation.x = qx
+        odom.pose.pose.orientation.y = qy
+        odom.pose.pose.orientation.z = qz
+        odom.pose.pose.orientation.w = qw
+        odom.twist.twist.linear.x = float(v_body[0])
+        odom.twist.twist.linear.y = float(v_body[1])
+        odom.twist.twist.linear.z = float(v_body[2])
+        odom.twist.twist.angular.x = float(w_body[0])
+        odom.twist.twist.angular.y = float(w_body[1])
+        odom.twist.twist.angular.z = float(w_body[2])
+        self._odom_pub.publish(odom)
+
+        # 2. Dynamic TF (odom -> base_link)
+        if self._tf_broadcaster is not None:
+            tf = TransformStamped()
+            tf.header.stamp = stamp
+            tf.header.frame_id = self._odom_frame
+            tf.child_frame_id = self._base_frame
+            tf.transform.translation.x = float(pos[0])
+            tf.transform.translation.y = float(pos[1])
+            tf.transform.translation.z = float(pos[2])
+            tf.transform.rotation.x = qx
+            tf.transform.rotation.y = qy
+            tf.transform.rotation.z = qz
+            tf.transform.rotation.w = qw
+            self._tf_broadcaster.sendTransform(tf)
+
+        # 3. IMU
+        imu = Imu()
+        imu.header.stamp = stamp
+        imu.header.frame_id = self._imu_frame
+        imu.orientation.x = qx
+        imu.orientation.y = qy
+        imu.orientation.z = qz
+        imu.orientation.w = qw
+        imu.angular_velocity.x = float(w_body[0])
+        imu.angular_velocity.y = float(w_body[1])
+        imu.angular_velocity.z = float(w_body[2])
+        imu.linear_acceleration.x = float(a_body[0])
+        imu.linear_acceleration.y = float(a_body[1])
+        imu.linear_acceleration.z = float(a_body[2])
+        self._imu_pub.publish(imu)
+
+        # 4. Joint States
+        joints = header.get("joints")
+        if joints is not None:
+            js = JointState()
+            js.header.stamp = stamp
+            js.name = list(joints["names"])
+            js.position = [float(p) for p in joints["positions"]]
+            js.velocity = [float(v) for v in joints["velocities"]]
+            self._joint_pub.publish(js)
+
+        # 5. 2-D LiDAR
+        lidar_meta = header.get("lidar")
+        if lidar_meta is not None:
+            off = int(lidar_meta["offset"])
+            length = int(lidar_meta["length"])
+            ranges = np.frombuffer(payload, dtype=np.float32, count=length // 4, offset=off)
+            scan = LaserScan()
+            scan.header.stamp = stamp
+            scan.header.frame_id = self._lidar_frame
+            scan.angle_min = float(lidar_meta["angle_min"])
+            scan.angle_max = float(lidar_meta["angle_max"])
+            scan.angle_increment = float(lidar_meta["angle_increment"])
+            scan.time_increment = 0.0
+            scan.scan_time = float(header.get("dt", 0.02))
+            scan.range_min = float(lidar_meta["range_min"])
+            scan.range_max = float(lidar_meta["range_max"])
+            scan.ranges = ranges.tolist()
+            self._scan_pub.publish(scan)
+
+        # 6. RGB Camera
+        rgb_meta = header.get("rgb")
+        if rgb_meta is not None:
+            off = int(rgb_meta["offset"])
+            length = int(rgb_meta["length"])
+            w = int(rgb_meta["width"])
+            h = int(rgb_meta["height"])
+            img = Image()
+            img.header.stamp = stamp
+            img.header.frame_id = self._camera_optical_frame
+            img.height = h
+            img.width = w
+            img.encoding = "rgb8"
+            img.is_bigendian = 0
+            img.step = w * 3
+            img.data = payload[off : off + length]
+            self._rgb_pub.publish(img)
+            self._rgb_info_pub.publish(
+                make_camera_info(
+                    stamp, self._camera_optical_frame, w, h, float(rgb_meta["fovy"])
+                )
+            )
+
+        # 7. Depth Camera
+        depth_meta = header.get("depth")
+        if depth_meta is not None:
+            off = int(depth_meta["offset"])
+            length = int(depth_meta["length"])
+            w = int(depth_meta["width"])
+            h = int(depth_meta["height"])
+            img = Image()
+            img.header.stamp = stamp
+            img.header.frame_id = self._camera_optical_frame
+            img.height = h
+            img.width = w
+            img.encoding = "32FC1"
+            img.is_bigendian = 0
+            img.step = w * 4
+            img.data = payload[off : off + length]
+            self._depth_pub.publish(img)
+            self._depth_info_pub.publish(
+                make_camera_info(
+                    stamp, self._camera_optical_frame, w, h, float(depth_meta["fovy"])
+                )
+            )
+
+        # 8. Telemetry & Speed
+        telemetry = header.get("telemetry")
+        if telemetry is not None:
+            telem_msg = String()
+            telem_msg.data = json.dumps(telemetry, separators=(",", ":"))
+            self._telemetry_pub.publish(telem_msg)
+
+            speed_msg = Float32()
+            speed_msg.data = float(telemetry.get("speed", 0.0))
+            self._speed_pub.publish(speed_msg)
+
+    def destroy_node(self) -> bool:
+        self._stop_event.set()
+        with self._sock_lock:
+            if self._sock is not None:
+                try:
+                    self._sock.close()
+                except OSError:
+                    pass
+        return super().destroy_node()
+
+
+def main(args: list[str] | None = None) -> None:
+    rclpy.init(args=args)
+    node = RoboRacerBridgeNode()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,29 @@
+roboracer_bridge:
+  ros__parameters:
+    # TCP endpoint where sim_worker.py listens
+    sim_host: "127.0.0.1"
+    sim_port: 18765
+
+    # Input command topics
+    drive_topic: "/drive"
+    cmd_vel_topic: "/cmd_vel"
+    enable_cmd_vel: false
+    cmd_timeout_sec: 0.5
+    wheelbase: 0.325
+
+    # Frame IDs
+    odom_frame: "odom"
+    base_frame: "base_link"
+    imu_frame: "imu_link"
+    lidar_frame: "laser"
+    camera_link_frame: "zed_camera_link"
+    camera_optical_frame: "zed_camera_optical_frame"
+
+    # Sensor mounting offsets relative to chassis center (from vehicle.xml)
+    imu_offset_xyz: [-0.1555, 0.0, 0.052]
+    lidar_offset_xyz: [0.1125, 0.0, 0.092]
+    camera_offset_xyz: [0.171605, 0.0, 0.059929]
+
+    # Publishing options
+    publish_tf: true
+    publish_clock: false
