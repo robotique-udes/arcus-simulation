@@ -13,7 +13,7 @@ else
     echo "         then restart the container. The roboracer_bridge launch will fail until then." >&2
 fi
 
-python3 /sim_ws/src/arcus/range_libc/pywrapper/setup.py build_ext --inplace
+(cd /sim_ws/src/arcus/range_libc/pywrapper && python3 setup.py build_ext --inplace)
 
 chmod +x /sim_ws/src/arcus/scripts/lint-apply.sh
 

@@ -25,6 +25,19 @@ Common launch arguments:
 - `auto_reset:=false`
 - `rate:=1.0`
 - `publish_clock:=false`
+- `sensor_noise:=false`: set `true` for drifting `/odom` and noisy `/imu/data` (see below)
+- `cmd_delay:=0.0`, `sensor_delay:=0.0`: latency in seconds (`0` is off)
+
+## Realism: noise and latency
+
+The simulator's state is exact, and by default the bridge publishes it as is. Turn these on to degrade it like the real car's sensors:
+
+- With `sensor_noise:=true`, `/odom` (and the `odom -> base_link` TF) is dead-reckoned from noisy, 3 %-mis-scaled wheel speed and a biased yaw rate, so it **drifts** like VESC odometry. It re-syncs to the true pose after a reset or placement.
+- With `sensor_noise:=true`, `/imu/data` gets white noise plus a constant per-run bias on the gyro and accelerometer, and its heading drifts with the gyro bias. Covariances are filled in.
+- `/ground_truth/odom` always carries the exact pose (frame `map`), for measuring localization error.
+- With `cmd_delay`/`sensor_delay` above 0, `/drive` commands reach the sim `cmd_delay` seconds late; sensor messages are published `sensor_delay` seconds late but stamped when captured.
+
+Noise levels are in `config/bridge_params.yaml` (`odom_*`, `imu_*`, `noise_seed`). To test against realistic sensors, for example: `sensor_noise:=true cmd_delay:=0.03 sensor_delay:=0.02`.
 
 ## Topics & Services
 
@@ -38,7 +51,8 @@ Common launch arguments:
 - `/roboracer/reset` (`std_srvs/srv/Trigger`): reset car to start line
 
 ### Published
-- `/odom` (`nav_msgs/msg/Odometry`): pose (`odom`) and body-frame twist (`base_link`)
+- `/odom` (`nav_msgs/msg/Odometry`): pose (`odom`) and body-frame twist (`base_link`); drifts when `sensor_noise:=true`
+- `/ground_truth/odom` (`nav_msgs/msg/Odometry`): exact pose (`map`) and twist
 - `/imu/data` (`sensor_msgs/msg/Imu`): orientation, body angular velocity, specific force acceleration
 - `/scan` (`sensor_msgs/msg/LaserScan`): 2-D LiDAR scan (`laser`)
 - `/camera/rgb/image_raw` (`sensor_msgs/msg/Image`, `rgb8`) + `/camera/rgb/camera_info` (`sensor_msgs/msg/CameraInfo`)

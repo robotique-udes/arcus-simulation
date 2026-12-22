@@ -63,7 +63,8 @@ RUN apt-get update --fix-missing && \
     ros-$ROS_DISTRO-joint-state-publisher \
     ros-$ROS_DISTRO-foxglove-bridge
 
-RUN apt install -y python3-transforms3d \
+RUN apt install -y cython3 \
+    python3-transforms3d \
     python3-scipy \
     python3-pyglet \
     python3-pillow \

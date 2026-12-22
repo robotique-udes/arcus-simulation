@@ -27,3 +27,21 @@ roboracer_bridge:
     # Publishing options
     publish_tf: true
     publish_clock: false
+
+    # Sensor imperfections
+    enable_sensor_noise: false
+    noise_seed: 0                    # same seed = same IMU biases every run; -1 = random
+    ground_truth_frame: "map"
+    odom_linear_noise_std: 0.05      # m/s
+    odom_speed_scale_error: 0.03     # fraction (0.03 = reads 3 % fast)
+    odom_yaw_rate_noise_std: 0.02    # rad/s
+    odom_yaw_rate_bias: 0.005        # rad/s (heading drift)
+    imu_gyro_noise_std: 0.005        # rad/s
+    imu_gyro_bias_std: 0.002         # rad/s, per-run constant bias
+    imu_accel_noise_std: 0.05        # m/s^2
+    imu_accel_bias_std: 0.05         # m/s^2, per-run constant bias
+    imu_orientation_noise_std: 0.002 # rad
+
+    # Latency in seconds (0 disables)
+    cmd_delay_sec: 0.0              # /drive -> sim
+    sensor_delay_sec: 0.0           # sim capture -> ROS message (stamped at capture)

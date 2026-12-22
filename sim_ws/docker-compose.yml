@@ -9,6 +9,12 @@ services:
       - /tmp/.X11-unix:/tmp/.X11-unix:rw
       - /etc/nsswitch.conf:/etc/nsswitch.conf:ro
       - /var/run/avahi-daemon/socket:/var/run/avahi-daemon/socket
+      # RoboRacer Sim state that should survive container rebuilds:
+      - roboracer_cache:/root/.cache/roboracer_sim # JAX compile cache (skips the ~40 s first compile)
+      - roboracer_data:/root/.local/share/roboracer_sim # custom maps, saved racing lines, props
+      # uv's Python 3.13 and package cache, which the sim's .venv links to
+      - uv_python:/root/.local/share/uv
+      - uv_cache:/root/.cache/uv
     environment:
       - DISPLAY=${DISPLAY}
       - MPLBACKEND=TkAgg
@@ -27,4 +33,8 @@ services:
 
     working_dir: /sim_ws
 
-  
+volumes:
+  roboracer_cache:
+  roboracer_data:
+  uv_python:
+  uv_cache:

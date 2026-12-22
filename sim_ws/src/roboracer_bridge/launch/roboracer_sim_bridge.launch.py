@@ -44,6 +44,13 @@ def _launch_setup(context, *_args, **_kwargs):
         "1",
         "yes",
     )
+    sensor_noise = LaunchConfiguration("sensor_noise").perform(context).lower() in (
+        "false",
+        "1",
+        "yes",
+    )
+    cmd_delay = float(LaunchConfiguration("cmd_delay").perform(context))
+    sensor_delay = float(LaunchConfiguration("sensor_delay").perform(context))
 
     worker_cmd = [
         uv_bin,
@@ -105,6 +112,9 @@ def _launch_setup(context, *_args, **_kwargs):
                 "sim_port": int(port),
                 "drive_topic": drive_topic,
                 "publish_clock": publish_clock,
+                "enable_sensor_noise": sensor_noise,
+                "cmd_delay_sec": cmd_delay,
+                "sensor_delay_sec": sensor_delay,
             },
         ],
     )
@@ -140,6 +150,21 @@ def generate_launch_description() -> LaunchDescription:
             DeclareLaunchArgument("rate", default_value="1.0"),
             DeclareLaunchArgument("drive_topic", default_value="/drive"),
             DeclareLaunchArgument("publish_clock", default_value="false"),
+            DeclareLaunchArgument(
+                "sensor_noise",
+                default_value="false",
+                description="Drifting /odom and noisy /imu/data (exact pose stays on /ground_truth/odom)",
+            ),
+            DeclareLaunchArgument(
+                "cmd_delay",
+                default_value="0.0",
+                description="Seconds between a /drive command and the sim applying it (0 = off)",
+            ),
+            DeclareLaunchArgument(
+                "sensor_delay",
+                default_value="0.0",
+                description="Seconds between a sensor capture and its ROS message (0 = off)",
+            ),
             OpaqueFunction(function=_launch_setup),
         ]
     )

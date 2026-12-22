@@ -30,6 +30,13 @@ from roboracer_bridge.protocol import (
     send_command,
     twist_to_ackermann,
 )
+from roboracer_bridge.sensor_model import (
+    DelayLine,
+    ImuNoiseConfig,
+    ImuNoiseModel,
+    OdomDriftModel,
+    OdomNoiseConfig,
+)
 
 
 def make_camera_info(
@@ -86,6 +93,27 @@ class RoboRacerBridgeNode(Node):
         self.declare_parameter("publish_tf", True)
         self.declare_parameter("publish_clock", False)
 
+        # Sensor imperfections (see sensor_model.py). /ground_truth/odom stays exact.
+        self.declare_parameter("enable_sensor_noise", False)
+        self.declare_parameter("noise_seed", 0)  # same seed => same biases each run; -1 => random
+        self.declare_parameter("ground_truth_frame", "map")
+        odom_defaults = OdomNoiseConfig()
+        imu_defaults = ImuNoiseConfig()
+        self.declare_parameter("odom_linear_noise_std", odom_defaults.linear_noise_std)
+        self.declare_parameter("odom_speed_scale_error", odom_defaults.speed_scale_error)
+        self.declare_parameter("odom_yaw_rate_noise_std", odom_defaults.yaw_rate_noise_std)
+        self.declare_parameter("odom_yaw_rate_bias", odom_defaults.yaw_rate_bias)
+        self.declare_parameter("imu_gyro_noise_std", imu_defaults.gyro_noise_std)
+        self.declare_parameter("imu_gyro_bias_std", imu_defaults.gyro_bias_std)
+        self.declare_parameter("imu_accel_noise_std", imu_defaults.accel_noise_std)
+        self.declare_parameter("imu_accel_bias_std", imu_defaults.accel_bias_std)
+        self.declare_parameter("imu_orientation_noise_std", imu_defaults.orientation_noise_std)
+
+        # Latency, in seconds of wall time: commands reach the sim late and
+        # sensor messages are published late (stamped when they were captured).
+        self.declare_parameter("cmd_delay_sec", 0.0)
+        self.declare_parameter("sensor_delay_sec", 0.0)
+
         self._sim_host = str(self.get_parameter("sim_host").value)
         self._sim_port = int(self.get_parameter("sim_port").value)
         self._cmd_timeout = float(self.get_parameter("cmd_timeout_sec").value)
@@ -99,11 +127,50 @@ class RoboRacerBridgeNode(Node):
         self._lidar_frame = str(self.get_parameter("lidar_frame").value)
         self._camera_link_frame = str(self.get_parameter("camera_link_frame").value)
         self._camera_optical_frame = str(self.get_parameter("camera_optical_frame").value)
+        self._ground_truth_frame = str(self.get_parameter("ground_truth_frame").value)
+
+        self._noise_enabled = bool(self.get_parameter("enable_sensor_noise").value)
+        self._odom_model: OdomDriftModel | None = None
+        self._imu_model: ImuNoiseModel | None = None
+        if self._noise_enabled:
+            seed = int(self.get_parameter("noise_seed").value)
+            rng = np.random.default_rng(None if seed < 0 else seed)
+
+            def param(name: str) -> float:
+                return float(self.get_parameter(name).value)
+
+            self._odom_model = OdomDriftModel(
+                OdomNoiseConfig(
+                    linear_noise_std=param("odom_linear_noise_std"),
+                    speed_scale_error=param("odom_speed_scale_error"),
+                    yaw_rate_noise_std=param("odom_yaw_rate_noise_std"),
+                    yaw_rate_bias=param("odom_yaw_rate_bias"),
+                ),
+                rng,
+            )
+            self._imu_model = ImuNoiseModel(
+                ImuNoiseConfig(
+                    gyro_noise_std=param("imu_gyro_noise_std"),
+                    gyro_bias_std=param("imu_gyro_bias_std"),
+                    accel_noise_std=param("imu_accel_noise_std"),
+                    accel_bias_std=param("imu_accel_bias_std"),
+                    orientation_noise_std=param("imu_orientation_noise_std"),
+                ),
+                rng,
+            )
+
+        cmd_delay = float(self.get_parameter("cmd_delay_sec").value)
+        sensor_delay = float(self.get_parameter("sensor_delay_sec").value)
+        self._cmd_delay = DelayLine(cmd_delay, "roboracer-cmd-delay")
+        self._sensor_delay = DelayLine(sensor_delay, "roboracer-sensor-delay")
+        for line in (self._cmd_delay, self._sensor_delay):
+            line.on_error = lambda exc: self.get_logger().error(f"Delayed callback failed: {exc}")
 
         sensor_qos = QoSPresetProfiles.SENSOR_DATA.value
 
         # Publishers
         self._odom_pub = self.create_publisher(Odometry, "/odom", 20)
+        self._ground_truth_pub = self.create_publisher(Odometry, "/ground_truth/odom", 20)
         self._imu_pub = self.create_publisher(Imu, "/imu/data", sensor_qos)
         self._scan_pub = self.create_publisher(LaserScan, "/scan", sensor_qos)
         self._rgb_pub = self.create_publisher(Image, "/camera/rgb/image_raw", sensor_qos)
@@ -160,6 +227,10 @@ class RoboRacerBridgeNode(Node):
             f"RoboRacer bridge started; connecting to sim at {self._sim_host}:{self._sim_port} "
             f"(drive topic: {drive_topic})"
         )
+        self.get_logger().info(
+            f"Sensor noise {'ON' if self._noise_enabled else 'OFF'} (exact pose on /ground_truth/odom); "
+            f"command delay {cmd_delay * 1000:.0f} ms, sensor delay {sensor_delay * 1000:.0f} ms"
+        )
 
     def _publish_static_transforms(self) -> None:
         assert self._static_tf_broadcaster is not None
@@ -214,16 +285,15 @@ class RoboRacerBridgeNode(Node):
         except OSError:
             return False
 
+    def _send_drive(self, steering: float, speed: float) -> None:
+        """Send a drive command through the command delay line."""
+        command = {"type": "drive", "steering": float(steering), "speed": float(speed)}
+        self._cmd_delay.schedule(lambda: self._send_to_sim(command))
+
     def _on_drive(self, msg: AckermannDriveStamped) -> None:
         self._last_cmd_time = time.monotonic()
         self._cmd_active = True
-        self._send_to_sim(
-            {
-                "type": "drive",
-                "steering": float(msg.drive.steering_angle),
-                "speed": float(msg.drive.speed),
-            }
-        )
+        self._send_drive(msg.drive.steering_angle, msg.drive.speed)
 
     def _on_cmd_vel(self, msg: Twist) -> None:
         self._last_cmd_time = time.monotonic()
@@ -231,7 +301,7 @@ class RoboRacerBridgeNode(Node):
         steering, speed = twist_to_ackermann(
             msg.linear.x, msg.angular.z, self._wheelbase
         )
-        self._send_to_sim({"type": "drive", "steering": steering, "speed": speed})
+        self._send_drive(steering, speed)
 
     def _on_initial_pose(self, msg: PoseWithCovarianceStamped) -> None:
         pose = msg.pose.pose
@@ -266,7 +336,7 @@ class RoboRacerBridgeNode(Node):
             return
         if time.monotonic() - self._last_cmd_time > self._cmd_timeout:
             self._cmd_active = False
-            self._send_to_sim({"type": "drive", "steering": 0.0, "speed": 0.0})
+            self._send_drive(0.0, 0.0)
 
     def _tcp_loop(self) -> None:
         logged_waiting = False
@@ -284,10 +354,11 @@ class RoboRacerBridgeNode(Node):
                 self.get_logger().info("Connected to RoboRacer Sim worker.")
                 while not self._stop_event.is_set():
                     header, payload = recv_frame(sock)
-                    try:
-                        self._publish_frame(header, payload)
-                    except Exception as exc:
-                        self.get_logger().error(f"Failed to publish frame: {exc}")
+                    # Stamp at capture, publish after the sensor delay.
+                    stamp = self._stamp_from_header(header)
+                    self._sensor_delay.schedule(
+                        lambda h=header, p=payload, s=stamp: self._publish_frame_safe(h, p, s)
+                    )
             except (OSError, EOFError):
                 if not logged_waiting and not self._stop_event.is_set():
                     self.get_logger().info(
@@ -318,63 +389,128 @@ class RoboRacerBridgeNode(Node):
             return stamp
         return self.get_clock().now().to_msg()
 
-    def _publish_frame(self, header: dict[str, Any], payload: bytes) -> None:
-        stamp = self._stamp_from_header(header)
+    def _publish_frame_safe(self, header: dict[str, Any], payload: bytes, stamp: TimeMsg) -> None:
+        try:
+            self._publish_frame(header, payload, stamp)
+        except Exception as exc:
+            self.get_logger().error(f"Failed to publish frame: {exc}")
+
+    @staticmethod
+    def _make_odometry(
+        stamp: TimeMsg,
+        frame_id: str,
+        child_frame_id: str,
+        position: Any,
+        orientation_xyzw: tuple[float, float, float, float],
+        linear: Any,
+        angular: Any,
+        pose_covariance: list[float] | None = None,
+        twist_covariance: list[float] | None = None,
+    ) -> Odometry:
+        odom = Odometry()
+        odom.header.stamp = stamp
+        odom.header.frame_id = frame_id
+        odom.child_frame_id = child_frame_id
+        odom.pose.pose.position.x = float(position[0])
+        odom.pose.pose.position.y = float(position[1])
+        odom.pose.pose.position.z = float(position[2])
+        (
+            odom.pose.pose.orientation.x,
+            odom.pose.pose.orientation.y,
+            odom.pose.pose.orientation.z,
+            odom.pose.pose.orientation.w,
+        ) = (float(v) for v in orientation_xyzw)
+        odom.twist.twist.linear.x = float(linear[0])
+        odom.twist.twist.linear.y = float(linear[1])
+        odom.twist.twist.linear.z = float(linear[2])
+        odom.twist.twist.angular.x = float(angular[0])
+        odom.twist.twist.angular.y = float(angular[1])
+        odom.twist.twist.angular.z = float(angular[2])
+        if pose_covariance is not None:
+            odom.pose.covariance = pose_covariance
+        if twist_covariance is not None:
+            odom.twist.covariance = twist_covariance
+        return odom
+
+    def _publish_frame(self, header: dict[str, Any], payload: bytes, stamp: TimeMsg) -> None:
         pos = header["position"]
-        qx, qy, qz, qw = quat_wxyz_to_xyzw(header["orientation_wxyz"])
+        true_q = quat_wxyz_to_xyzw(header["orientation_wxyz"])
         v_body = header["linear_velocity_body"]
         w_body = header["angular_velocity_body"]
         a_body = header["linear_acceleration_body"]
+        sim_time = float(header.get("sim_time", 0.0))
 
-        # 1. Odometry
-        odom = Odometry()
-        odom.header.stamp = stamp
-        odom.header.frame_id = self._odom_frame
-        odom.child_frame_id = self._base_frame
-        odom.pose.pose.position.x = float(pos[0])
-        odom.pose.pose.position.y = float(pos[1])
-        odom.pose.pose.position.z = float(pos[2])
-        odom.pose.pose.orientation.x = qx
-        odom.pose.pose.orientation.y = qy
-        odom.pose.pose.orientation.z = qz
-        odom.pose.pose.orientation.w = qw
-        odom.twist.twist.linear.x = float(v_body[0])
-        odom.twist.twist.linear.y = float(v_body[1])
-        odom.twist.twist.linear.z = float(v_body[2])
-        odom.twist.twist.angular.x = float(w_body[0])
-        odom.twist.twist.angular.y = float(w_body[1])
-        odom.twist.twist.angular.z = float(w_body[2])
+        # 1. Ground truth (always exact; for measuring localization error)
+        self._ground_truth_pub.publish(
+            self._make_odometry(
+                stamp, self._ground_truth_frame, self._base_frame, pos, true_q, v_body, w_body
+            )
+        )
+
+        # 2. Odometry: drifting wheel odometry, or exact when noise is off
+        if self._odom_model is not None:
+            est = self._odom_model.update(sim_time, pos, true_q, v_body, w_body)
+            odom_pos, odom_q = est.position, est.orientation_xyzw
+            odom = self._make_odometry(
+                stamp,
+                self._odom_frame,
+                self._base_frame,
+                odom_pos,
+                odom_q,
+                est.linear_velocity,
+                est.angular_velocity,
+                est.pose_covariance,
+                est.twist_covariance,
+            )
+        else:
+            odom_pos, odom_q = pos, true_q
+            odom = self._make_odometry(
+                stamp, self._odom_frame, self._base_frame, pos, true_q, v_body, w_body
+            )
         self._odom_pub.publish(odom)
 
-        # 2. Dynamic TF (odom -> base_link)
+        # 3. Dynamic TF (odom -> base_link), from the same pose as /odom
         if self._tf_broadcaster is not None:
             tf = TransformStamped()
             tf.header.stamp = stamp
             tf.header.frame_id = self._odom_frame
             tf.child_frame_id = self._base_frame
-            tf.transform.translation.x = float(pos[0])
-            tf.transform.translation.y = float(pos[1])
-            tf.transform.translation.z = float(pos[2])
-            tf.transform.rotation.x = qx
-            tf.transform.rotation.y = qy
-            tf.transform.rotation.z = qz
-            tf.transform.rotation.w = qw
+            tf.transform.translation.x = float(odom_pos[0])
+            tf.transform.translation.y = float(odom_pos[1])
+            tf.transform.translation.z = float(odom_pos[2])
+            (
+                tf.transform.rotation.x,
+                tf.transform.rotation.y,
+                tf.transform.rotation.z,
+                tf.transform.rotation.w,
+            ) = (float(v) for v in odom_q)
             self._tf_broadcaster.sendTransform(tf)
 
-        # 3. IMU
+        # 4. IMU
         imu = Imu()
         imu.header.stamp = stamp
         imu.header.frame_id = self._imu_frame
-        imu.orientation.x = qx
-        imu.orientation.y = qy
-        imu.orientation.z = qz
-        imu.orientation.w = qw
-        imu.angular_velocity.x = float(w_body[0])
-        imu.angular_velocity.y = float(w_body[1])
-        imu.angular_velocity.z = float(w_body[2])
-        imu.linear_acceleration.x = float(a_body[0])
-        imu.linear_acceleration.y = float(a_body[1])
-        imu.linear_acceleration.z = float(a_body[2])
+        if self._imu_model is not None:
+            imu_est = self._imu_model.update(sim_time, pos, true_q, w_body, a_body)
+            imu_q, gyro, accel = (
+                imu_est.orientation_xyzw,
+                imu_est.angular_velocity,
+                imu_est.linear_acceleration,
+            )
+            imu.orientation_covariance = imu_est.orientation_covariance
+            imu.angular_velocity_covariance = imu_est.angular_velocity_covariance
+            imu.linear_acceleration_covariance = imu_est.linear_acceleration_covariance
+        else:
+            imu_q, gyro, accel = true_q, w_body, a_body
+        imu.orientation.x, imu.orientation.y, imu.orientation.z, imu.orientation.w = (
+            float(v) for v in imu_q
+        )
+        imu.angular_velocity.x = float(gyro[0])
+        imu.angular_velocity.y = float(gyro[1])
+        imu.angular_velocity.z = float(gyro[2])
+        imu.linear_acceleration.x = float(accel[0])
+        imu.linear_acceleration.y = float(accel[1])
+        imu.linear_acceleration.z = float(accel[2])
         self._imu_pub.publish(imu)
 
         # 4. Joint States
@@ -465,6 +601,8 @@ class RoboRacerBridgeNode(Node):
 
     def destroy_node(self) -> bool:
         self._stop_event.set()
+        self._cmd_delay.stop()
+        self._sensor_delay.stop()
         with self._sock_lock:
             if self._sock is not None:
                 try:
