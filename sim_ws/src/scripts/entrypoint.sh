@@ -1,14 +1,24 @@
 #!/bin/bash
 # entrypoint.sh
 
-cd /sim_ws/src/roboracer_sim && uv sync
+# uv installs to ~/.local/bin, which isn't on the entrypoint's PATH
+export PATH="/root/.local/bin:$PATH"
+
+SIM_DIR=/sim_ws/src/roboracer_sim
+if grep -qs '^name = "roboracer-sim"' "$SIM_DIR/pyproject.toml" && grep -qs 'mujoco' "$SIM_DIR/pyproject.toml"; then
+    (cd "$SIM_DIR" && uv sync)
+else
+    echo "WARNING: $SIM_DIR is missing or not the real RoboRacer Sim (submodule not checked out)." >&2
+    echo "         Outside of the docker, in arcus-simulation, run: git submodule update --init --recursive" >&2
+    echo "         then restart the container. The roboracer_bridge launch will fail until then." >&2
+fi
 
 python3 /sim_ws/src/arcus/range_libc/pywrapper/setup.py build_ext --inplace
 
 chmod +x /sim_ws/src/arcus/scripts/lint-apply.sh
 
 # Source ROS setup
-source /opt/ros/humble/setup.bash
+source /opt/ros/$ROS_DISTRO/setup.bash
 source /sim_ws/install/setup.bash
 
 # Keep container alive with bash
