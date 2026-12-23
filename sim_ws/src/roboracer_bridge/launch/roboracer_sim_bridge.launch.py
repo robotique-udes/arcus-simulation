@@ -4,19 +4,80 @@ from __future__ import annotations
 
 import os
 import shutil
+import subprocess
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, ExecuteProcess, OpaqueFunction
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import Command, LaunchConfiguration
 from launch_ros.actions import Node
 
 import roboracer_bridge
 
 
+def _truthy(context, name: str) -> bool:
+    return LaunchConfiguration(name).perform(context).lower() in ("true", "1", "yes")
+
+
+def _yaml_params(path: str) -> dict:
+    import yaml
+
+    try:
+        with open(path) as f:
+            return (yaml.safe_load(f) or {}).get("roboracer_bridge", {}).get("ros__parameters", {})
+    except OSError:
+        return {}
+
+
+def _arg_or_yaml(context, name: str, params: dict, key: str, default):
+    """Launch arg if given, else the value in bridge_params.yaml, else ``default``."""
+    raw = LaunchConfiguration(name).perform(context).strip()
+    value = params.get(key, default) if raw == "" else raw
+    if isinstance(default, bool):
+        return value if isinstance(value, bool) else str(value).lower() in ("true", "1", "yes")
+    return type(default)(value)
+
+
+def _yaml_bool(params: dict, key: str, default: bool) -> bool:
+    value = params.get(key, default)
+    return value if isinstance(value, bool) else str(value).lower() in ("true", "1", "yes")
+
+
+def _car_urdf(uv_bin: str, sim_dir: str, pkg_dir: str, env: dict) -> str | None:
+    """Car URDF exported from the sim's MuJoCo model, cached until the model changes."""
+    out_dir = os.path.expanduser("~/.cache/roboracer_sim/car_urdf")
+    urdf = os.path.join(out_dir, "car.urdf")
+    sources = [
+        os.path.join(sim_dir, "src", "roboracer_sim", "models", "vehicle.xml"),
+        os.path.join(pkg_dir, "urdf_export.py"),
+    ]
+    newest = max((os.path.getmtime(p) for p in sources if os.path.exists(p)), default=0.0)
+    if not (os.path.exists(urdf) and os.path.getmtime(urdf) >= newest):
+        cmd = [uv_bin, "run", "--directory", sim_dir, "python",
+               os.path.join(pkg_dir, "urdf_export.py"), "--out-dir", out_dir]
+        result = subprocess.run(cmd, env={**os.environ, **env}, capture_output=True, text=True)
+        if result.returncode != 0 or not os.path.exists(urdf):
+            print(f"[roboracer_sim_bridge] car URDF export failed, no robot model:\n{result.stderr[-2000:]}")
+            return None
+    with open(urdf) as f:
+        return f.read()
+
+
+def _zed_xacro() -> str | None:
+    try:
+        share = get_package_share_directory("zed_description")
+    except Exception:
+        return None
+    path = os.path.join(share, "urdf", "zed_descr.urdf.xacro")
+    return path if os.path.isfile(path) else None
+
+
 def _launch_setup(context, *_args, **_kwargs):
     pkg_share = get_package_share_directory("roboracer_bridge")
-    default_params = os.path.join(pkg_share, "config", "bridge_params.yaml")
+    default_params = LaunchConfiguration("params_file").perform(context).strip() or os.path.join(
+        pkg_share, "config", "bridge_params.yaml"
+    )
+    default_params = os.path.abspath(os.path.expanduser(default_params))
 
     pkg_dir = os.path.dirname(os.path.abspath(roboracer_bridge.__file__))
     pkg_parent = os.path.dirname(pkg_dir)
@@ -30,8 +91,6 @@ def _launch_setup(context, *_args, **_kwargs):
     viewer = LaunchConfiguration("viewer").perform(context).lower() in ("true", "1", "yes")
     viewer_host = LaunchConfiguration("viewer_host").perform(context)
     viewer_port = LaunchConfiguration("viewer_port").perform(context)
-    lidar = LaunchConfiguration("lidar").perform(context).lower() in ("true", "1", "yes")
-    lidar_preset = LaunchConfiguration("lidar_preset").perform(context)
     camera = LaunchConfiguration("camera").perform(context).lower() in ("true", "1", "yes")
     camera_width = LaunchConfiguration("camera_width").perform(context)
     camera_height = LaunchConfiguration("camera_height").perform(context)
@@ -44,13 +103,23 @@ def _launch_setup(context, *_args, **_kwargs):
         "1",
         "yes",
     )
-    sensor_noise = LaunchConfiguration("sensor_noise").perform(context).lower() in (
-        "false",
-        "1",
-        "yes",
-    )
-    cmd_delay = float(LaunchConfiguration("cmd_delay").perform(context))
-    sensor_delay = float(LaunchConfiguration("sensor_delay").perform(context))
+    # These args default to "" = keep the value in bridge_params.yaml.
+    params = _yaml_params(default_params)
+    lidar = _arg_or_yaml(context, "lidar", params, "enable_lidar", False)
+    lidar_preset = _arg_or_yaml(context, "lidar_preset", params, "lidar_preset", "f1tenth")
+    sensor_noise = _arg_or_yaml(context, "sensor_noise", params, "enable_sensor_noise", False)
+    cmd_delay = _arg_or_yaml(context, "cmd_delay", params, "cmd_delay_sec", 0.0)
+    sensor_delay = _arg_or_yaml(context, "sensor_delay", params, "sensor_delay_sec", 0.0)
+    zed_publish_tf = _arg_or_yaml(context, "zed_publish_tf", params, "zed_publish_tf", True)
+
+    zed = _arg_or_yaml(context, "zed", params, "zed_enable", False)
+    if zed:
+        # ZED X mode: stereo pair + depth replace the mono camera.
+        camera = True
+        camera_width = LaunchConfiguration("zed_width").perform(context)
+        camera_height = LaunchConfiguration("zed_height").perform(context)
+        camera_fps = LaunchConfiguration("zed_fps").perform(context)
+    zed_xacro = _zed_xacro() if zed and _truthy(context, "zed_urdf") else None
 
     worker_cmd = [
         uv_bin,
@@ -83,6 +152,16 @@ def _launch_setup(context, *_args, **_kwargs):
         "--rate",
         rate,
     ]
+    if zed:
+        worker_cmd += ["--stereo", "--camera-fovy", LaunchConfiguration("zed_fovy").perform(context)]
+        # Render only what the enabled ZED streams need (zed_publish_* in the YAML).
+        from roboracer_bridge.zed_model import render_views
+
+        views = render_views(
+            *(_yaml_bool(params, f"zed_publish_{k}", True)
+              for k in ("left", "right", "depth", "point_cloud"))
+        )
+        worker_cmd += ["--stereo-views", ",".join(views)]
     if auto_reset:
         worker_cmd.append("--auto-reset")
 
@@ -112,19 +191,80 @@ def _launch_setup(context, *_args, **_kwargs):
                 "sim_port": int(port),
                 "drive_topic": drive_topic,
                 "publish_clock": publish_clock,
+                "enable_lidar": lidar,
                 "enable_sensor_noise": sensor_noise,
                 "cmd_delay_sec": cmd_delay,
                 "sensor_delay_sec": sensor_delay,
+                "zed_enable": zed,
+                "zed_publish_tf": zed_publish_tf,
+                # With the URDF loaded, robot_state_publisher owns the camera's frame tree.
+                "zed_publish_camera_tf": zed_xacro is None,
             },
         ],
     )
 
-    return [sim_process, bridge_node]
+    actions = [sim_process, bridge_node]
+    if _truthy(context, "robot_model"):
+        car_urdf = _car_urdf(
+            uv_bin, roboracer_sim_dir, pkg_dir, {"PYTHONPATH": worker_pythonpath, "MUJOCO_GL": "egl"}
+        )
+        if car_urdf is not None:
+            # /robot_description + TF for the wheels, steering and suspension from /joint_states
+            actions.append(
+                Node(
+                    package="robot_state_publisher",
+                    executable="robot_state_publisher",
+                    name="robot_state_publisher",
+                    output="log",
+                    parameters=[{"robot_description": car_urdf}],
+                )
+            )
+    if _truthy(context, "rviz"):
+        rviz_config = LaunchConfiguration("rviz_config").perform(context) or os.path.join(
+            pkg_share, "rviz", "zed.rviz" if zed else "legacy.rviz"
+        )
+        actions.append(
+            Node(
+                package="rviz2",
+                executable="rviz2",
+                name="rviz2",
+                arguments=["-d", rviz_config],
+                output="log",
+            )
+        )
+    if zed_xacro is not None:
+        # Same as zed_camera.launch.py (publish_urdf:=true): /zed/zed_state_publisher
+        actions.append(
+            Node(
+                package="robot_state_publisher",
+                executable="robot_state_publisher",
+                namespace="zed",
+                name="zed_state_publisher",
+                output="screen",
+                parameters=[
+                    {
+                        "robot_description": Command(
+                            ["xacro ", zed_xacro, " camera_name:=zed camera_model:=zedx"]
+                        )
+                    }
+                ],
+                remappings=[("robot_description", "zed_description")],
+            )
+        )
+    elif zed:
+        print("[roboracer_sim_bridge] zed_description not found: the bridge publishes the ZED frames itself")
+    return actions
 
 
 def generate_launch_description() -> LaunchDescription:
     return LaunchDescription(
         [
+            DeclareLaunchArgument(
+                "params_file",
+                default_value="",
+                description="Bridge YAML to use instead of config/bridge_params.yaml "
+                "(e.g. one per algorithm: which ZED streams, lidar, noise)",
+            ),
             DeclareLaunchArgument(
                 "track",
                 default_value="flat_debug",
@@ -140,8 +280,16 @@ def generate_launch_description() -> LaunchDescription:
             DeclareLaunchArgument("viewer", default_value="true"),
             DeclareLaunchArgument("viewer_host", default_value="0.0.0.0"),
             DeclareLaunchArgument("viewer_port", default_value="8766"),
-            DeclareLaunchArgument("lidar", default_value="true"),
-            DeclareLaunchArgument("lidar_preset", default_value="f1tenth"),
+            DeclareLaunchArgument(
+                "lidar",
+                default_value="",
+                description="2-D lidar on /scan (empty = enable_lidar in bridge_params.yaml, off by default)",
+            ),
+            DeclareLaunchArgument(
+                "lidar_preset",
+                default_value="",
+                description="f1tenth or sick_tim5xx (empty = lidar_preset in bridge_params.yaml)",
+            ),
             DeclareLaunchArgument("camera", default_value="true"),
             DeclareLaunchArgument("camera_width", default_value="320"),
             DeclareLaunchArgument("camera_height", default_value="180"),
@@ -152,18 +300,56 @@ def generate_launch_description() -> LaunchDescription:
             DeclareLaunchArgument("publish_clock", default_value="false"),
             DeclareLaunchArgument(
                 "sensor_noise",
-                default_value="false",
-                description="Drifting /odom and noisy /imu/data (exact pose stays on /ground_truth/odom)",
+                default_value="",
+                description="(empty = bridge_params.yaml) Drifting /odom and noisy /imu/data (exact pose stays on /ground_truth/odom)",
             ),
             DeclareLaunchArgument(
                 "cmd_delay",
-                default_value="0.0",
+                default_value="",
                 description="Seconds between a /drive command and the sim applying it (0 = off)",
             ),
             DeclareLaunchArgument(
                 "sensor_delay",
-                default_value="0.0",
+                default_value="",
                 description="Seconds between a sensor capture and its ROS message (0 = off)",
+            ),
+            DeclareLaunchArgument(
+                "zed",
+                default_value="",
+                description="ZED X emulation: zed-ros2-wrapper topics under /zed/zed_node/ "
+                "(stereo images, depth, point cloud, IMU, odom/pose)",
+            ),
+            DeclareLaunchArgument("zed_width", default_value="960", description="HD1200 / 2"),
+            DeclareLaunchArgument("zed_height", default_value="600"),
+            DeclareLaunchArgument("zed_fps", default_value="15.0"),
+            DeclareLaunchArgument(
+                "zed_fovy",
+                default_value="0.0",
+                description="Vertical FOV in degrees (0 = vehicle.xml's 70; a ZED X is ~80)",
+            ),
+            DeclareLaunchArgument(
+                "zed_publish_tf",
+                default_value="",
+                description="ZED publishes odom -> zed_camera_link and map -> odom "
+                "(false: the bridge keeps odom -> base_link, e.g. for an EKF)",
+            ),
+            DeclareLaunchArgument(
+                "zed_urdf",
+                default_value="true",
+                description="Load the ZED X URDF (zed_description) in robot_state_publisher",
+            ),
+            DeclareLaunchArgument(
+                "robot_model",
+                default_value="true",
+                description="Car URDF (exported from the sim model) in robot_state_publisher, for RViz",
+            ),
+            DeclareLaunchArgument(
+                "rviz",
+                default_value="true",
+                description="Open RViz with the preset for this mode (rviz/zed.rviz or rviz/legacy.rviz)",
+            ),
+            DeclareLaunchArgument(
+                "rviz_config", default_value="", description="Custom .rviz file (empty = preset)"
             ),
             OpaqueFunction(function=_launch_setup),
         ]

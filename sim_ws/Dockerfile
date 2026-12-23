@@ -55,6 +55,8 @@ RUN apt-get update --fix-missing && \
     ros-$ROS_DISTRO-nav2-amcl \
     ros-$ROS_DISTRO-robot-localization \
     ros-$ROS_DISTRO-xacro \
+    ros-$ROS_DISTRO-zed-msgs \
+    ros-$ROS_DISTRO-zed-description \
     ros-$ROS_DISTRO-udp-msgs \
     ros-$ROS_DISTRO-teleop-twist-keyboard \
     ros-$ROS_DISTRO-joy-teleop \

@@ -22,7 +22,7 @@ services:
       - MESA_GLSL_VERSION_OVERRIDE=330
       - ROS_DOMAIN_ID=1
       - RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
-      - ROS_LOCALHOST_ONLY=1
+      - ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
       # lo isn't multicast-capable, so Cyclone falls back to unicast discovery with
       # auto participant indices (default max 9 => only 10 ROS processes). Raise it.
       - "CYCLONEDDS_URI=<CycloneDDS><Domain><Discovery><ParticipantIndex>auto</ParticipantIndex><MaxAutoParticipantIndex>100</MaxAutoParticipantIndex></Discovery></Domain></CycloneDDS>"

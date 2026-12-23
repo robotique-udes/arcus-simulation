@@ -19,10 +19,8 @@ roboracer_bridge:
     camera_link_frame: "zed_camera_link"
     camera_optical_frame: "zed_camera_optical_frame"
 
-    # Sensor mounting offsets relative to chassis center (from vehicle.xml)
-    imu_offset_xyz: [-0.1555, 0.0, 0.052]
-    lidar_offset_xyz: [0.1125, 0.0, 0.092]
-    camera_offset_xyz: [0.171605, 0.0, 0.059929]
+    enable_lidar: false
+    lidar_preset: "f1tenth"          # f1tenth (Hokuyo UST-10LX, 270 deg) or sick_tim5xx
 
     # Publishing options
     publish_tf: true
@@ -45,3 +43,29 @@ roboracer_bridge:
     # Latency in seconds (0 disables)
     cmd_delay_sec: 0.0              # /drive -> sim
     sensor_delay_sec: 0.0           # sim capture -> ROS message (stamped at capture)
+
+    # ZED X emulation: zed-ros2-wrapper topics under /<zed_camera_name>/<zed_node_name>/.
+    zed_enable: true
+    zed_camera_name: "zed"
+    zed_node_name: "zed_node"
+    zed_map_frame: "map"
+    zed_world_frame: "world"
+    zed_publish_tf: true             # odom -> zed_camera_link
+    zed_publish_map_tf: true         # map -> odom
+    zed_publish_camera_tf: true      # camera frames
+    zed_enable_24bit_output: false   # video.enable_24bit_output: bgr8 instead of bgra8
+    zed_min_depth: 0.01              
+
+    zed_publish_left: true           # left/color/rect + rgb/color/rect (+ camera_info)
+    zed_publish_right: true          # right/color/rect (+ camera_info)
+    zed_publish_depth: true          # depth/depth_registered (+ camera_info)
+    zed_publish_point_cloud: true    # point_cloud/cloud_registered
+    zed_point_cloud_freq: 10.0       
+    zed_point_cloud_res: "COMPACT"   # COMPACT 448x256, REDUCED 224x128, PUB = image size
+    zed_path_pub_rate: 2.0           
+    zed_path_max_count: -1
+    # VIO drift of ~/odom when enable_sensor_noise is on (guessed, smaller than wheel odometry)
+    zed_vio_linear_noise_std: 0.01
+    zed_vio_speed_scale_error: 0.005
+    zed_vio_yaw_rate_noise_std: 0.005
+    zed_vio_yaw_rate_bias: 0.001
