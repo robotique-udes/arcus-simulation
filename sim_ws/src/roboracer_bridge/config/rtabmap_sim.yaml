@@ -1,0 +1,49 @@
+# RTAB-Map on the simulated ZED X (launch/rtabmap_sim.launch.py).
+#
+# "/**" applies to both nodes: rtabmap and rtabmap_viz must agree on frames and topics.
+# Set by the launch file, not here: use_sim_time, database_path, and the localization
+# switches (Mem/IncrementalMemory, Mem/InitWMWithAllNodes).
+#
+# Two kinds of parameter:
+#   - ROS wrapper parameters (lowercase, typed): what to subscribe to, frames, syncing.
+#   - RTAB-Map library parameters ("Group/Name"): ALWAYS strings, even numbers and booleans.
+#     Full list with defaults: `rtabmap --params` (or `ros2 run rtabmap_slam rtabmap --params`).
+
+/**:
+  ros__parameters:
+    # ---- Frames ----
+    frame_id: "base_link"
+    map_frame_id: "map"
+
+
+    # ---- Inputs ----
+    subscribe_rgb: true
+    subscribe_depth: true
+    subscribe_odom_info: false
+
+    # ---- Synchronization ----
+    approx_sync: true            # odom, image and depth stamps differ slightly: match the closest
+    sync_queue_size: 30          # messages kept per topic while looking for a match
+    topic_queue_size: 10         # subscriber queue per topic
+    wait_for_transform: 0.2      # s to wait for TF (base_link <-> camera) before dropping a frame
+
+    # ---- Graph optimization ----
+    # Rejects a loop closure if it makes some link's error exceed this many standard
+    # deviations after optimization (a wrong match would bend the whole graph).
+    RGBD/OptimizeMaxError: "3.0"
+    # Uses the IMU's gravity direction as a constraint on roll and pitch (sigma, rad).
+    # Smaller = trust the IMU more. 0 disables it. Needs an orientation in the IMU message.
+    Optimizer/GravitySigma: "0.3"
+
+    # ---- Loop closure registration ----
+    # 0 = visual (features), 1 = ICP (geometry, needs a scan or cloud), 2 = visual then ICP.
+    Reg/Strategy: "0"
+    # Minimum feature matches that survive RANSAC for a loop closure to be accepted.
+    # Lower = more closures, but more wrong ones; the rendered tracks have little texture.
+    Vis/MinInliers: "15"
+
+    # ---- When to add a node to the map ----
+    # A new node is added only after the robot moves this far (m) or turns this much (rad).
+    # Smaller = denser map and more loop-closure candidates, but more CPU and memory.
+    RGBD/LinearUpdate: "0.1"
+    RGBD/AngularUpdate: "0.1"

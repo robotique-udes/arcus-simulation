@@ -111,6 +111,9 @@ def _launch_setup(context, *_args, **_kwargs):
     cmd_delay = _arg_or_yaml(context, "cmd_delay", params, "cmd_delay_sec", 0.0)
     sensor_delay = _arg_or_yaml(context, "sensor_delay", params, "sensor_delay_sec", 0.0)
     zed_publish_tf = _arg_or_yaml(context, "zed_publish_tf", params, "zed_publish_tf", True)
+    zed_publish_map_tf = _arg_or_yaml(
+        context, "zed_publish_map_tf", params, "zed_publish_map_tf", True
+    )
 
     zed = _arg_or_yaml(context, "zed", params, "zed_enable", False)
     if zed:
@@ -197,6 +200,7 @@ def _launch_setup(context, *_args, **_kwargs):
                 "sensor_delay_sec": sensor_delay,
                 "zed_enable": zed,
                 "zed_publish_tf": zed_publish_tf,
+                "zed_publish_map_tf": zed_publish_map_tf,
                 # With the URDF loaded, robot_state_publisher owns the camera's frame tree.
                 "zed_publish_camera_tf": zed_xacro is None,
             },
@@ -332,6 +336,12 @@ def generate_launch_description() -> LaunchDescription:
                 default_value="",
                 description="ZED publishes odom -> zed_camera_link and map -> odom "
                 "(false: the bridge keeps odom -> base_link, e.g. for an EKF)",
+            ),
+            DeclareLaunchArgument(
+                "zed_publish_map_tf",
+                default_value="",
+                description="ZED publishes map -> odom (false when a SLAM node such as "
+                "RTAB-Map owns it; empty = bridge_params.yaml)",
             ),
             DeclareLaunchArgument(
                 "zed_urdf",

@@ -63,7 +63,8 @@ RUN apt-get update --fix-missing && \
     ros-$ROS_DISTRO-joy \
     ros-$ROS_DISTRO-rmw-cyclonedds-cpp \
     ros-$ROS_DISTRO-joint-state-publisher \
-    ros-$ROS_DISTRO-foxglove-bridge
+    ros-$ROS_DISTRO-foxglove-bridge \
+    ros-$ROS_DISTRO-rtabmap-ros
 
 RUN apt install -y cython3 \
     python3-transforms3d \
