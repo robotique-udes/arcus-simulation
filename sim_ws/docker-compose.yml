@@ -1,38 +1,57 @@
+
+x-sim: &sim
+  image: sim_ws-arcus
+  build: .
+  privileged: true
+  environment:
+    - DISPLAY=${DISPLAY}
+    - MPLBACKEND=TkAgg
+    - MESA_GL_VERSION_OVERRIDE=3.3
+    - MESA_GLSL_VERSION_OVERRIDE=330
+    - ROS_DOMAIN_ID=1
+    - RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
+    - ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+    # lo isn't multicast-capable, so Cyclone falls back to unicast discovery with
+    # auto participant indices (default max 9 => only 10 ROS processes). Raise it.
+    - "CYCLONEDDS_URI=<CycloneDDS><Domain><Discovery><ParticipantIndex>auto</ParticipantIndex><MaxAutoParticipantIndex>100</MaxAutoParticipantIndex></Discovery></Domain></CycloneDDS>"
+  network_mode: host
+  stdin_open: true
+  tty: true
+  working_dir: /sim_ws
+
 services:
-  arcus:
-    privileged: true
-    build: .
+  arcus:  # 2D stack; same service and container name as before, for the team's arcus-* aliases
+    <<: *sim
     container_name: arcus
     volumes:
       - ../sim_ws/src:/sim_ws/src
       - ../../arcus:/sim_ws/src/arcus
-      - ../../arcus-3D:/arcus3d_ws/src/arcus-3D
       - /tmp/.X11-unix:/tmp/.X11-unix:rw
       - /etc/nsswitch.conf:/etc/nsswitch.conf:ro
       - /var/run/avahi-daemon/socket:/var/run/avahi-daemon/socket
-      # RoboRacer Sim state that should survive container rebuilds:
+      # RoboRacer Sim state that should survive container rebuilds (shared by both stacks):
       - roboracer_cache:/root/.cache/roboracer_sim # JAX compile cache (skips the ~40 s first compile)
       - roboracer_data:/root/.local/share/roboracer_sim # custom maps, saved racing lines, props
       # uv's Python 3.13 and package cache, which the sim's .venv links to
       - uv_python:/root/.local/share/uv
       - uv_cache:/root/.cache/uv
-    environment:
-      - DISPLAY=${DISPLAY}
-      - MPLBACKEND=TkAgg
-      - MESA_GL_VERSION_OVERRIDE=3.3
-      - MESA_GLSL_VERSION_OVERRIDE=330
-      - ROS_DOMAIN_ID=1
-      - RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
-      - ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
-      # lo isn't multicast-capable, so Cyclone falls back to unicast discovery with
-      # auto participant indices (default max 9 => only 10 ROS processes). Raise it.
-      - "CYCLONEDDS_URI=<CycloneDDS><Domain><Discovery><ParticipantIndex>auto</ParticipantIndex><MaxAutoParticipantIndex>100</MaxAutoParticipantIndex></Discovery></Domain></CycloneDDS>"
 
-    network_mode: host
-    stdin_open: true
-    tty: true
-
-    working_dir: /sim_ws
+  arcus-3d:
+    <<: *sim
+    profiles: ["3d"]
+    container_name: arcus-3d
+    volumes:
+      - ../sim_ws/src:/sim_ws/src
+      - ../../arcus-3D:/sim_ws/src/arcus
+      - /tmp/.X11-unix:/tmp/.X11-unix:rw
+      - /etc/nsswitch.conf:/etc/nsswitch.conf:ro
+      - /var/run/avahi-daemon/socket:/var/run/avahi-daemon/socket
+      # RoboRacer Sim state that should survive container rebuilds (shared by both stacks):
+      - roboracer_cache:/root/.cache/roboracer_sim # JAX compile cache (skips the ~40 s first compile)
+      - roboracer_data:/root/.local/share/roboracer_sim # custom maps, saved racing lines, props
+      # uv's Python 3.13 and package cache, which the sim's .venv links to
+      - uv_python:/root/.local/share/uv
+      - uv_cache:/root/.cache/uv
 
 volumes:
   roboracer_cache:

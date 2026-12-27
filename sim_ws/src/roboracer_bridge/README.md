@@ -11,6 +11,19 @@ colcon build --packages-select roboracer_bridge --symlink-install
 source install/setup.bash
 ```
 
+## Containers: 2D or 3D stack
+
+`sim_ws/docker-compose.yml` has one container per driving stack, from the same image. Each mounts its stack at `/sim_ws/src/arcus` and keeps its own build (the stacks share package names, so they cannot be built together):
+
+| Stack | Start | Shell |
+| --- | --- | --- |
+| arcus (2D, lidar) | `docker compose up -d` | `docker exec -it arcus bash` |
+| arcus-3D (ZED, shared car model and localization) | `docker compose up -d arcus-3d` | `docker exec -it arcus-3d bash` |
+
+Run one at a time (both use the host network and the sim's ports). `docker compose --profile 3d down` removes both. The build lives in the container, so `colcon build` again after the container is recreated. The JAX cache, maps and uv volumes are shared.
+
+In `arcus-3d`, the bridge finds arcus-3D's `arcus_description` and `arcus_localization` and uses them; in `arcus`, it falls back to the sim's own car model and the ZED-VIO RTAB-Map setup.
+
 ## Launch Simulator + Bridge
 
 ```bash
@@ -58,7 +71,7 @@ TF, as the wrapper publishes it: `map -> odom -> zed_camera_link -> zed_camera_c
 
 - **Map frame.** As with the real ZED, `map` starts at the camera's first pose, gravity aligned. `/ground_truth/odom` moves to frame `world`, and `world -> map` is published on the first frame.
 - **Pose vs odom.** `~/pose` is exact, standing in for area memory and loop closure. `~/odom` is exact too, unless `sensor_noise:=true`. Then it drifts like VIO (`zed_vio_*` in `config/bridge_params.yaml`) and `map -> odom` carries the correction.
-- **Car robot model (`arcus_description`).** With arcus-3D's `arcus_description` installed, `robot_state_publisher` publishes `base_link -> imu_link`, the ZED mount and the ZED frames, exactly as on the car. The bridge then leaves those to it. The camera hangs below `base_link`, so the camera-rooted tree described above is off: `zed_publish_tf` and `zed_publish_map_tf` are forced to `false`, `odom -> base_link` comes from the bridge (or an EKF), and RViz opens with fixed frame `odom` (`rviz/zed_odom.rviz`) until something publishes `map -> odom`. `zed_left_camera_frame -> zed_imu_link` stays with the bridge, as with the real wrapper. Build arcus-3D (mounted at `/arcus3d_ws/src/arcus-3D`) and source it before `/sim_ws/install`.
+- **Car robot model (`arcus_description`).** With arcus-3D's `arcus_description` installed, `robot_state_publisher` publishes `base_link -> imu_link`, the ZED mount and the ZED frames, exactly as on the car. The bridge then leaves those to it. The camera hangs below `base_link`, so the camera-rooted tree described above is off: `zed_publish_tf` and `zed_publish_map_tf` are forced to `false`, `odom -> base_link` comes from the bridge (or an EKF), and RViz opens with fixed frame `odom` (`rviz/zed_odom.rviz`) until something publishes `map -> odom`. `zed_left_camera_frame -> zed_imu_link` stays with the bridge, as with the real wrapper. Run the `arcus-3d` container, where arcus-3D is mounted at `/sim_ws/src/arcus` (see below).
 - **RTAB-Map.** `ros2 launch roboracer_bridge rtabmap_sim.launch.py` runs arcus-3D's `arcus_localization`, the car's localization: an EKF (wheel `/odom`, `/imu/data`, ZED orientation) owns `odom -> base_link` and RTAB-Map on the RGB-D stream owns `map -> odom`. Without `arcus_localization`, the older setup runs: RTAB-Map on the ZED odometry, with `zed_publish_map_tf:=false` so RTAB-Map owns `map -> odom`. Sensor noise is on by default so the odometry drifts; `localization:=true` reuses the saved map. Its parameters are in `config/rtabmap_sim.yaml` (or `rtabmap_params_file:=`). Needs `ros-jazzy-rtabmap-ros`.
 - **EKF setups.** `zed_publish_tf:=false` leaves `odom -> base_link` to the bridge (or to your EKF). The camera is then a child of `base_link`.
 - **Launch arguments.** `zed_width:=960 zed_height:=600` (HD1200 / 2), `zed_fps:=15.0`, `zed_fovy:=0` (vertical FOV; `0` keeps the model's 70 deg, a ZED X is about 80), `zed_publish_tf:=true`, `zed_urdf:=true`. Depth range, cloud rate and resolution, and path settings are the `zed_*` parameters in `config/bridge_params.yaml`, named after the wrapper's.

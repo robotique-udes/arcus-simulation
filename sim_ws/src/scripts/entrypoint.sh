@@ -13,13 +13,18 @@ else
     echo "         then restart the container. The roboracer_bridge launch will fail until then." >&2
 fi
 
-(cd /sim_ws/src/arcus/range_libc/pywrapper && python3 setup.py build_ext --inplace)
+# /sim_ws/src/arcus is the driving stack of this container: arcus (arcus-2d) or arcus-3D (arcus-3d)
+if [ -d /sim_ws/src/arcus/range_libc/pywrapper ]; then  # arcus (2D) only
+    (cd /sim_ws/src/arcus/range_libc/pywrapper && python3 setup.py build_ext --inplace)
+fi
 
-chmod +x /sim_ws/src/arcus/scripts/lint-apply.sh
+if [ -f /sim_ws/src/arcus/scripts/lint-apply.sh ]; then
+    chmod +x /sim_ws/src/arcus/scripts/lint-apply.sh
+fi
 
 # Source ROS setup
 source /opt/ros/$ROS_DISTRO/setup.bash
-source /sim_ws/install/setup.bash
+[ -f /sim_ws/install/setup.bash ] && source /sim_ws/install/setup.bash
 
 # Keep container alive with bash
 exec "$@"
