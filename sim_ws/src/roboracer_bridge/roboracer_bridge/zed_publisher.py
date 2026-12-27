@@ -86,6 +86,11 @@ class ZedConfig:
     publish_map_tf: bool = True  # map -> odom (pos_tracking.publish_map_tf)
     publish_camera_tf: bool = True  # camera_link -> center -> lenses -> optical (else URDF/RSP)
     publish_mount_tf: bool = True  # base_link <-> camera_link (off when the robot URDF has the mount)
+    # ~/odom and path_odom in the sim world instead of the ZED's own odom (which starts at the
+    # first camera pose). Set by the bridge when it owns odom -> base_link with the ZED TF off:
+    # its odom frame is then the sim world, and the ZED's must match it or RViz draws
+    # path_odom away from the car (by the car's starting pose).
+    odom_in_world: bool = False
     enable_24bit_output: bool = False  # video.enable_24bit_output: bgr8 instead of bgra8
     min_depth: float = 0.01
     max_depth: float = 15.0
@@ -393,6 +398,9 @@ class ZedPublisher:
             world_base_odom = make_tf(est.position, est.orientation_xyzw)
             v_base, w_base = est.linear_velocity, est.angular_velocity
         map_cam, odom_cam, map_odom = self.poses.update(world_base, world_base_odom)
+        if self.cfg.odom_in_world:
+            assert self.poses.world_to_map is not None
+            odom_cam = inv_tf(self.poses.world_to_map) @ odom_cam
 
         if not self._world_tf_sent and self.static_tf is not None:
             assert self.poses.world_to_map is not None

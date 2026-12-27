@@ -58,6 +58,7 @@ def _arcus_setup(context, localization_launch: str):
             "zed_publish_tf": "false",
             "zed_publish_map_tf": "false",  # map -> odom is RTAB-Map's
             "publish_odom_tf": "false",  # odom -> base_link is the EKF's
+            "publish_map_tf": "false",  # map -> odom is RTAB-Map's
             "map_frame": "true",
             "publish_clock": "true" if use_sim_time else "false",
             "sensor_noise": LaunchConfiguration("sensor_noise").perform(context),

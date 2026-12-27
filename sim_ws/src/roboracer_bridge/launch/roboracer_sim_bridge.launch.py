@@ -144,6 +144,15 @@ def _launch_setup(context, *_args, **_kwargs):
             "(odom -> base_link from the bridge or an EKF, map -> odom from RTAB-Map)"
         )
         zed_publish_tf = zed_publish_map_tf = False
+    # map -> odom from the true pose when nothing else owns it. Auto (empty): on with the car's
+    # model, where the ZED's map -> odom is off, as long as the bridge owns odom -> base_link.
+    # rtabmap_sim.launch.py turns it off (RTAB-Map owns map -> odom).
+    publish_odom_tf = _truthy(context, "publish_odom_tf")
+    raw_map_tf = LaunchConfiguration("publish_map_tf").perform(context).strip().lower()
+    if raw_map_tf == "":
+        publish_map_tf = description is not None and publish_odom_tf
+    else:
+        publish_map_tf = raw_map_tf in ("true", "1", "yes")
     if zed:
         # ZED X mode: stereo pair + depth replace the mono camera.
         camera = True
@@ -235,17 +244,25 @@ def _launch_setup(context, *_args, **_kwargs):
                 "zed_publish_camera_tf": zed_xacro is None and description is None,
                 "zed_publish_mount_tf": description is None,
                 "mounts_from_description": description is not None,
-                "publish_odom_tf": _truthy(context, "publish_odom_tf"),
+                "publish_odom_tf": publish_odom_tf,
+                "publish_map_tf": publish_map_tf,
             },
         ],
     )
 
     actions = [sim_process, bridge_node]
+    # robot_state_publisher throttles the joint TFs to publish_frequency (default 20 Hz; even at
+    # 500 Hz it still drops about a third of them), while the bridge publishes /joint_states and
+    # odom -> base_link at the sim's control rate (50 Hz): RViz then drew the wheels from an
+    # older car pose and they trailed the chassis. ignore_timestamp publishes on every message.
     if description is not None:
         actions.append(
             IncludeLaunchDescription(
                 PythonLaunchDescriptionSource(description),
-                launch_arguments={"use_sim_time": "true" if publish_clock else "false"}.items(),
+                launch_arguments={
+                    "use_sim_time": "true" if publish_clock else "false",
+                    "ignore_timestamp": "true",
+                }.items(),
             )
         )
     elif _truthy(context, "robot_model"):
@@ -260,14 +277,20 @@ def _launch_setup(context, *_args, **_kwargs):
                     executable="robot_state_publisher",
                     name="robot_state_publisher",
                     output="log",
-                    parameters=[{"robot_description": car_urdf}],
+                    parameters=[
+                        {
+                            "robot_description": car_urdf,
+                            "ignore_timestamp": True,
+                        }
+                    ],
                 )
             )
     if _truthy(context, "rviz"):
         # Without the ZED's map -> odom (arcus_description), "map" exists only once RTAB-Map runs.
         preset = "legacy.rviz"
         if zed:
-            preset = "zed.rviz" if zed_publish_map_tf or _truthy(context, "map_frame") else "zed_odom.rviz"
+            has_map = zed_publish_map_tf or publish_map_tf or _truthy(context, "map_frame")
+            preset = "zed.rviz" if has_map else "zed_odom.rviz"
         rviz_config = LaunchConfiguration("rviz_config").perform(context) or os.path.join(
             pkg_share, "rviz", preset
         )
@@ -402,6 +425,12 @@ def generate_launch_description() -> LaunchDescription:
                 "publish_odom_tf",
                 default_value="true",
                 description="Bridge publishes odom -> base_link from /odom (false when an EKF owns it)",
+            ),
+            DeclareLaunchArgument(
+                "publish_map_tf",
+                default_value="",
+                description="Bridge publishes map -> odom from the true pose (perfect localization). "
+                "Empty = on with arcus_description while the bridge owns odom -> base_link",
             ),
             DeclareLaunchArgument(
                 "map_frame",

@@ -37,6 +37,7 @@ from roboracer_bridge.sensor_model import (
     OdomDriftModel,
     OdomNoiseConfig,
 )
+from roboracer_bridge.zed_model import tf_parts
 from roboracer_bridge.zed_publisher import ZedConfig, ZedPublisher
 
 
@@ -113,6 +114,11 @@ class RoboRacerBridgeNode(Node):
         # sensor messages are published late (stamped when they were captured).
         # odom -> base_link from /odom (off when an EKF owns it, e.g. arcus_localization)
         self.declare_parameter("publish_odom_tf", True)
+        # map -> odom for running without a localization stack: fixed (the odom frame is the
+        # sim world), so the drift of /odom shows in map -> base_link too. Only while the
+        # bridge also owns odom -> base_link; leave it off when RTAB-Map, a particle filter
+        # or the ZED owns map -> odom.
+        self.declare_parameter("publish_map_tf", False)
         # The robot URDF (arcus_description) has base_link -> imu_link and the camera mount:
         # robot_state_publisher publishes them, not the bridge.
         self.declare_parameter("mounts_from_description", False)
@@ -123,8 +129,8 @@ class RoboRacerBridgeNode(Node):
         zed_defaults = ZedConfig()
         self.declare_parameter("zed_enable", False)
         for name, default in vars(zed_defaults).items():
-            if name in ("base_frame", "odom_frame"):
-                continue  # shared with the bridge's own frames
+            if name in ("base_frame", "odom_frame", "odom_in_world"):
+                continue  # shared with the bridge's own frames, or set by the bridge
             self.declare_parameter(f"zed_{name}", default)
         # ZED visual-inertial odometry drift (used when enable_sensor_noise is on)
         self.declare_parameter("zed_vio_linear_noise_std", 0.01)
@@ -139,6 +145,8 @@ class RoboRacerBridgeNode(Node):
         self._publish_tf = bool(self.get_parameter("publish_tf").value)
         self._publish_clock = bool(self.get_parameter("publish_clock").value)
         self._publish_odom_tf = bool(self.get_parameter("publish_odom_tf").value)
+        self._publish_map_tf = bool(self.get_parameter("publish_map_tf").value)
+        self._map_frame = "map"
         self._mounts_from_description = bool(self.get_parameter("mounts_from_description").value)
 
         self._odom_frame = str(self.get_parameter("odom_frame").value)
@@ -195,8 +203,13 @@ class RoboRacerBridgeNode(Node):
                 **{
                     name: type(default)(self.get_parameter(f"zed_{name}").value)
                     for name, default in vars(ZedConfig()).items()
-                    if name not in ("base_frame", "odom_frame")
+                    if name not in ("base_frame", "odom_frame", "odom_in_world")
                 },
+            )
+            # The bridge's odom (odom -> base_link from /odom) is the sim world: put the
+            # ZED's odom there too, so path_odom lines up with path_map and the car.
+            zed_cfg.odom_in_world = (
+                not zed_cfg.publish_tf and bool(self.get_parameter("publish_odom_tf").value)
             )
         # The ZED owns odom -> camera_link when its TF is on: the bridge must not
         # also publish odom -> base_link (two parents for one tree).
@@ -205,6 +218,12 @@ class RoboRacerBridgeNode(Node):
             # The ZED map starts at the car's first pose, so ground truth (sim world
             # coordinates) gets its own frame; world -> map is published on the first frame.
             self._ground_truth_frame = zed_cfg.world_frame
+            self._map_frame = zed_cfg.map_frame
+        if self._publish_map_tf and not (self._publish_odom_tf and not self._zed_owns_odom_tf):
+            self.get_logger().warn(
+                "publish_map_tf ignored: the bridge does not own odom -> base_link here"
+            )
+            self._publish_map_tf = False
 
         sensor_qos = QoSPresetProfiles.SENSOR_DATA.value
 
@@ -517,6 +536,22 @@ class RoboRacerBridgeNode(Node):
             odom.twist.covariance = twist_covariance
         return odom
 
+    def _map_to_odom(self) -> np.ndarray | None:
+        """Fixed map -> odom: no localization corrects the drift of /odom.
+
+        /odom starts at (and re-syncs to, after a reset or placement) the true pose in sim
+        world coordinates, so odom is the sim world. Without the ZED, map is the sim world too
+        (identity). With it, map starts at the first camera pose (world -> map is published
+        then), so this waits for that first camera frame.
+        """
+        if not self._publish_map_tf:
+            return None
+        if self._zed is None:
+            return np.eye(4)
+        if self._zed.poses is None or self._zed.poses.world_to_map is None:
+            return None
+        return self._zed.poses.world_to_map
+
     def _publish_frame(self, header: dict[str, Any], payload: bytes, stamp: TimeMsg) -> None:
         pos = header["position"]
         true_q = quat_wxyz_to_xyzw(header["orientation_wxyz"])
@@ -585,7 +620,25 @@ class RoboRacerBridgeNode(Node):
                 tf.transform.rotation.z,
                 tf.transform.rotation.w,
             ) = (float(v) for v in odom_q)
-            self._tf_broadcaster.sendTransform(tf)
+            transforms = [tf]
+            map_odom = self._map_to_odom()
+            if map_odom is not None:
+                mxyz, mq = tf_parts(map_odom)
+                m = TransformStamped()
+                m.header.stamp = stamp
+                m.header.frame_id = self._map_frame
+                m.child_frame_id = self._odom_frame
+                m.transform.translation.x, m.transform.translation.y, m.transform.translation.z = (
+                    float(v) for v in mxyz
+                )
+                (
+                    m.transform.rotation.x,
+                    m.transform.rotation.y,
+                    m.transform.rotation.z,
+                    m.transform.rotation.w,
+                ) = (float(v) for v in mq)
+                transforms.append(m)
+            self._tf_broadcaster.sendTransform(transforms)
 
         # 4. IMU
         imu = Imu()
