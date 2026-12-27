@@ -69,9 +69,17 @@ def write_stl(path: str, verts: np.ndarray, faces: np.ndarray) -> None:
         f.write(rec.tobytes())
 
 
-def export(model, out_dir: str, root_body: str = "chassis", root_link: str = "base_link") -> str:
+def export(
+    model,
+    out_dir: str,
+    root_body: str = "chassis",
+    root_link: str = "base_link",
+    mesh_uri: str | None = None,
+) -> str:
     """Write the URDF. ``root_link`` is the ``root_link`` site of ``root_body`` if it
-    has one (the body becomes link ``root_body``), else the body origin itself."""
+    has one (the body becomes link ``root_body``), else the body origin itself.
+    ``mesh_uri`` (e.g. ``package://arcus_description/meshes/car``) replaces the
+    absolute ``file://`` paths of the meshes, for a URDF that is committed and shared."""
     import mujoco
 
     mesh_dir = os.path.join(out_dir, "meshes")
@@ -138,7 +146,12 @@ def export(model, out_dir: str, root_body: str = "chassis", root_link: str = "ba
                     path = os.path.join(mesh_dir, f"{mname}.stl")
                     write_stl(path, model.mesh_vert[va : va + vn], model.mesh_face[fa : fa + fn])
                     written_meshes[mid] = path
-                geom = f'<mesh filename="file://{written_meshes[mid]}"/>'
+                uri = (
+                    f"{mesh_uri.rstrip('/')}/{os.path.basename(written_meshes[mid])}"
+                    if mesh_uri
+                    else f"file://{written_meshes[mid]}"
+                )
+                geom = f'<mesh filename="{uri}"/>'
             elif gtype == mujoco.mjtGeom.mjGEOM_BOX:
                 geom = f'<box size="{fmt(2 * size)}"/>'
             elif gtype == mujoco.mjtGeom.mjGEOM_SPHERE:
@@ -216,6 +229,12 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out-dir", required=True)
     parser.add_argument("--track", default="flat_debug", help="any track; only the car is exported")
+    parser.add_argument(
+        "--mesh-uri",
+        default=None,
+        help="URI prefix for the meshes instead of file:// paths "
+        "(arcus_description: package://arcus_description/meshes/car)",
+    )
     args = parser.parse_args(argv)
 
     from roboracer_sim import load_track
@@ -225,7 +244,7 @@ def main(argv: list[str] | None = None) -> None:
     track = resolve_track(args.track)
     track = track if hasattr(track, "spawns") else load_track(track)
     model = load_mujoco_model(track=track)
-    export(model, os.path.abspath(args.out_dir))
+    export(model, os.path.abspath(args.out_dir), mesh_uri=args.mesh_uri)
     print(f"[urdf_export] wrote {os.path.join(os.path.abspath(args.out_dir), 'car.urdf')}")
 
 

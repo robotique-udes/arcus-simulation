@@ -8,7 +8,13 @@ import subprocess
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, ExecuteProcess, OpaqueFunction
+from launch.actions import (
+    DeclareLaunchArgument,
+    ExecuteProcess,
+    IncludeLaunchDescription,
+    OpaqueFunction,
+)
+from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import Command, LaunchConfiguration
 from launch_ros.actions import Node
 
@@ -61,6 +67,16 @@ def _car_urdf(uv_bin: str, sim_dir: str, pkg_dir: str, env: dict) -> str | None:
             return None
     with open(urdf) as f:
         return f.read()
+
+
+def _arcus_description_launch() -> str | None:
+    """arcus-3D's shared robot model (arcus_description), the one arcus-onboard runs on the car."""
+    try:
+        share = get_package_share_directory("arcus_description")
+    except Exception:
+        return None
+    path = os.path.join(share, "launch", "description.launch.py")
+    return path if os.path.isfile(path) else None
 
 
 def _zed_xacro() -> str | None:
@@ -116,13 +132,27 @@ def _launch_setup(context, *_args, **_kwargs):
     )
 
     zed = _arg_or_yaml(context, "zed", params, "zed_enable", False)
+    # The car's own robot model: arcus_description publishes base_link -> imu_link, the ZED
+    # mount and the ZED frames, exactly as on the car, so the bridge leaves them alone. The
+    # camera then hangs below base_link, so the ZED cannot own odom -> camera_link (the
+    # camera-rooted tree of the wrapper's default) nor map -> odom: odom -> base_link comes
+    # from the bridge (/odom) or an EKF (arcus_localization), map -> odom from RTAB-Map.
+    description = _arcus_description_launch() if _truthy(context, "robot_model") else None
+    if description is not None and zed and (zed_publish_tf or zed_publish_map_tf):
+        print(
+            "[roboracer_sim_bridge] arcus_description: ZED odom/map TF off "
+            "(odom -> base_link from the bridge or an EKF, map -> odom from RTAB-Map)"
+        )
+        zed_publish_tf = zed_publish_map_tf = False
     if zed:
         # ZED X mode: stereo pair + depth replace the mono camera.
         camera = True
         camera_width = LaunchConfiguration("zed_width").perform(context)
         camera_height = LaunchConfiguration("zed_height").perform(context)
         camera_fps = LaunchConfiguration("zed_fps").perform(context)
-    zed_xacro = _zed_xacro() if zed and _truthy(context, "zed_urdf") else None
+    zed_xacro = (
+        _zed_xacro() if zed and description is None and _truthy(context, "zed_urdf") else None
+    )
 
     worker_cmd = [
         uv_bin,
@@ -202,13 +232,23 @@ def _launch_setup(context, *_args, **_kwargs):
                 "zed_publish_tf": zed_publish_tf,
                 "zed_publish_map_tf": zed_publish_map_tf,
                 # With the URDF loaded, robot_state_publisher owns the camera's frame tree.
-                "zed_publish_camera_tf": zed_xacro is None,
+                "zed_publish_camera_tf": zed_xacro is None and description is None,
+                "zed_publish_mount_tf": description is None,
+                "mounts_from_description": description is not None,
+                "publish_odom_tf": _truthy(context, "publish_odom_tf"),
             },
         ],
     )
 
     actions = [sim_process, bridge_node]
-    if _truthy(context, "robot_model"):
+    if description is not None:
+        actions.append(
+            IncludeLaunchDescription(
+                PythonLaunchDescriptionSource(description),
+                launch_arguments={"use_sim_time": "true" if publish_clock else "false"}.items(),
+            )
+        )
+    elif _truthy(context, "robot_model"):
         car_urdf = _car_urdf(
             uv_bin, roboracer_sim_dir, pkg_dir, {"PYTHONPATH": worker_pythonpath, "MUJOCO_GL": "egl"}
         )
@@ -224,8 +264,12 @@ def _launch_setup(context, *_args, **_kwargs):
                 )
             )
     if _truthy(context, "rviz"):
+        # Without the ZED's map -> odom (arcus_description), "map" exists only once RTAB-Map runs.
+        preset = "legacy.rviz"
+        if zed:
+            preset = "zed.rviz" if zed_publish_map_tf or _truthy(context, "map_frame") else "zed_odom.rviz"
         rviz_config = LaunchConfiguration("rviz_config").perform(context) or os.path.join(
-            pkg_share, "rviz", "zed.rviz" if zed else "legacy.rviz"
+            pkg_share, "rviz", preset
         )
         actions.append(
             Node(
@@ -255,7 +299,7 @@ def _launch_setup(context, *_args, **_kwargs):
                 remappings=[("robot_description", "zed_description")],
             )
         )
-    elif zed:
+    elif zed and description is None:
         print("[roboracer_sim_bridge] zed_description not found: the bridge publishes the ZED frames itself")
     return actions
 
@@ -351,7 +395,18 @@ def generate_launch_description() -> LaunchDescription:
             DeclareLaunchArgument(
                 "robot_model",
                 default_value="true",
-                description="Car URDF (exported from the sim model) in robot_state_publisher, for RViz",
+                description="Car URDF in robot_state_publisher: arcus_description (the car's model, "
+                "shared with arcus-onboard) if installed, else exported from the sim model",
+            ),
+            DeclareLaunchArgument(
+                "publish_odom_tf",
+                default_value="true",
+                description="Bridge publishes odom -> base_link from /odom (false when an EKF owns it)",
+            ),
+            DeclareLaunchArgument(
+                "map_frame",
+                default_value="false",
+                description="Something (e.g. RTAB-Map) publishes map -> odom: RViz uses map as fixed frame",
             ),
             DeclareLaunchArgument(
                 "rviz",

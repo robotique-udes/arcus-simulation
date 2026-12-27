@@ -85,6 +85,7 @@ class ZedConfig:
     publish_tf: bool = True  # odom -> zed_camera_link (wrapper pos_tracking.publish_tf)
     publish_map_tf: bool = True  # map -> odom (pos_tracking.publish_map_tf)
     publish_camera_tf: bool = True  # camera_link -> center -> lenses -> optical (else URDF/RSP)
+    publish_mount_tf: bool = True  # base_link <-> camera_link (off when the robot URDF has the mount)
     enable_24bit_output: bool = False  # video.enable_24bit_output: bgr8 instead of bgra8
     min_depth: float = 0.01
     max_depth: float = 15.0
@@ -238,7 +239,9 @@ class ZedPublisher:
         # Hang the robot off the camera when the camera owns odom -> camera_link,
         # as on a robot whose URDF is rooted at the ZED; otherwise base -> camera.
         xyz, q = tf_parts(self.base_to_camera)
-        if self.tf is not None:
+        if not self.cfg.publish_mount_tf:
+            pass  # robot_state_publisher (arcus_description) has base_link -> camera_link
+        elif self.tf is not None:
             ixyz, iq = tf_parts(inv_tf(self.base_to_camera))
             tfs.append(self._tf_msg(now, self.frames.camera_link, self.cfg.base_frame, ixyz, iq))
         else:

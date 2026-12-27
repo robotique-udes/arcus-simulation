@@ -1,8 +1,12 @@
-"""RTAB-Map on the simulated ZED X: the ZED's odometry plus RTAB-Map mapping and loop closure.
+"""RTAB-Map on the simulated ZED X, with the car's localization stack.
 
-Starts the sim and bridge (roboracer_sim_bridge.launch.py) in ZED mode, then RTAB-Map on
-the RGB-D stream. Odometry is the emulated ZED VIO (/zed/zed_node/odom), so RTAB-Map runs
-no odometry of its own. The ZED's map -> odom TF is turned off: RTAB-Map publishes it.
+Starts the sim and bridge (roboracer_sim_bridge.launch.py) in ZED mode, then arcus-3D's
+arcus_localization, the same launch the real car runs (arcus-onboard): an EKF on the wheel
+odometry, IMU and ZED orientation owns odom -> base_link, and RTAB-Map on the RGB-D stream
+owns map -> odom. With arcus_description, the TF tree is the car's.
+
+Without arcus_localization installed, the older setup runs instead: odometry is the emulated
+ZED VIO (/zed/zed_node/odom, odom -> zed_camera_link), and RTAB-Map publishes map -> odom.
 
 Sensor noise is on by default, so the ZED odometry drifts and loop closure has something to
 correct. Compare RTAB-Map's map -> base_link with /ground_truth/odom (frame "world"; the
@@ -32,7 +36,50 @@ def _truthy(context, name: str) -> bool:
     return LaunchConfiguration(name).perform(context).lower() in ("true", "1", "yes")
 
 
+def _arcus_localization_launch() -> str | None:
+    try:
+        share = get_package_share_directory("arcus_localization")
+    except Exception:
+        return None
+    path = os.path.join(share, "launch", "localization.launch.py")
+    return path if os.path.isfile(path) else None
+
+
+def _arcus_setup(context, localization_launch: str):
+    """Bridge + arcus_localization: the TF owners of the real car."""
+    pkg_share = get_package_share_directory("roboracer_bridge")
+    use_sim_time = _truthy(context, "use_sim_time")
+    bridge = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            os.path.join(pkg_share, "launch", "roboracer_sim_bridge.launch.py")
+        ),
+        launch_arguments={
+            "zed": "true",
+            "zed_publish_tf": "false",
+            "zed_publish_map_tf": "false",  # map -> odom is RTAB-Map's
+            "publish_odom_tf": "false",  # odom -> base_link is the EKF's
+            "map_frame": "true",
+            "publish_clock": "true" if use_sim_time else "false",
+            "sensor_noise": LaunchConfiguration("sensor_noise").perform(context),
+        }.items(),
+    )
+    localization = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(localization_launch),
+        launch_arguments={
+            "use_sim_time": "true" if use_sim_time else "false",
+            "localization": LaunchConfiguration("localization").perform(context),
+            "database_path": LaunchConfiguration("database_path").perform(context),
+            "rtabmap_params_file": LaunchConfiguration("rtabmap_params_file").perform(context),
+            "rtabmap_viz": LaunchConfiguration("rtabmap_viz").perform(context),
+        }.items(),
+    )
+    return [bridge, localization]
+
+
 def _launch_setup(context, *_args, **_kwargs):
+    localization_launch = _arcus_localization_launch()
+    if localization_launch is not None:
+        return _arcus_setup(context, localization_launch)
     pkg_share = get_package_share_directory("roboracer_bridge")
     localization = _truthy(context, "localization")
     use_sim_time = _truthy(context, "use_sim_time")
@@ -132,7 +179,8 @@ def generate_launch_description() -> LaunchDescription:
             DeclareLaunchArgument(
                 "rtabmap_params_file",
                 default_value="",
-                description="RTAB-Map YAML (empty = config/rtabmap_sim.yaml)",
+                description="RTAB-Map YAML (empty = arcus_localization's config/rtabmap.yaml, "
+                "or config/rtabmap_sim.yaml without arcus_localization)",
             ),
             DeclareLaunchArgument("rtabmap_viz", default_value="true", description="Open rtabmap_viz"),
             OpaqueFunction(function=_launch_setup),

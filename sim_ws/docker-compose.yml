@@ -6,6 +6,7 @@ services:
     volumes:
       - ../sim_ws/src:/sim_ws/src
       - ../../arcus:/sim_ws/src/arcus
+      - ../../arcus-3D:/arcus3d_ws/src/arcus-3D
       - /tmp/.X11-unix:/tmp/.X11-unix:rw
       - /etc/nsswitch.conf:/etc/nsswitch.conf:ro
       - /var/run/avahi-daemon/socket:/var/run/avahi-daemon/socket

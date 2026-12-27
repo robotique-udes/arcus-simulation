@@ -111,6 +111,11 @@ class RoboRacerBridgeNode(Node):
 
         # Latency, in seconds of wall time: commands reach the sim late and
         # sensor messages are published late (stamped when they were captured).
+        # odom -> base_link from /odom (off when an EKF owns it, e.g. arcus_localization)
+        self.declare_parameter("publish_odom_tf", True)
+        # The robot URDF (arcus_description) has base_link -> imu_link and the camera mount:
+        # robot_state_publisher publishes them, not the bridge.
+        self.declare_parameter("mounts_from_description", False)
         self.declare_parameter("cmd_delay_sec", 0.0)
         self.declare_parameter("sensor_delay_sec", 0.0)
 
@@ -133,6 +138,8 @@ class RoboRacerBridgeNode(Node):
         self._wheelbase = float(self.get_parameter("wheelbase").value)
         self._publish_tf = bool(self.get_parameter("publish_tf").value)
         self._publish_clock = bool(self.get_parameter("publish_clock").value)
+        self._publish_odom_tf = bool(self.get_parameter("publish_odom_tf").value)
+        self._mounts_from_description = bool(self.get_parameter("mounts_from_description").value)
 
         self._odom_frame = str(self.get_parameter("odom_frame").value)
         self._base_frame = str(self.get_parameter("base_frame").value)
@@ -332,13 +339,14 @@ class RoboRacerBridgeNode(Node):
             return [float(v) for v in m["xyz"]], tuple(float(v) for v in m["quat_xyzw"])
 
         imu = mount("imu")
-        if imu is not None:
+        if imu is not None and not self._mounts_from_description:
             transforms.append(make_tf(self._base_frame, self._imu_frame, *imu))
         lidar = mount("lidar")
         if self._lidar_enabled and lidar is not None:
             transforms.append(make_tf(self._base_frame, self._lidar_frame, *lidar))
         cam = mount("camera")
-        if not self._zed_enabled and cam is not None:  # ZED mode publishes its own frame tree
+        # ZED mode publishes its own frame tree; the description has the camera mount
+        if not self._zed_enabled and cam is not None and not self._mounts_from_description:
             transforms.append(make_tf(self._base_frame, self._camera_link_frame, *cam))
             # Optical frame: +Z forward, +X right, +Y down
             transforms.append(
@@ -559,7 +567,11 @@ class RoboRacerBridgeNode(Node):
         self._odom_pub.publish(odom)
 
         # 3. Dynamic TF (odom -> base_link), from the same pose as /odom
-        if self._tf_broadcaster is not None and not self._zed_owns_odom_tf:
+        if (
+            self._tf_broadcaster is not None
+            and self._publish_odom_tf
+            and not self._zed_owns_odom_tf
+        ):
             tf = TransformStamped()
             tf.header.stamp = stamp
             tf.header.frame_id = self._odom_frame
