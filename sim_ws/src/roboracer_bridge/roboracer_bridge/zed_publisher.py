@@ -1,13 +1,4 @@
-"""Publishes sim frames as zed-ros2-wrapper topics (``/<camera_name>/<node_name>/...``).
-
-Topic names, encodings, frame IDs and QoS follow stereolabs/zed-ros2-wrapper
-(zed_components/src/zed_camera/src). Defaults mirror its common_stereo.yaml and
-zedx.yaml. Geometry and formats live in zed_model.py.
-
-Not emulated: image_transport variants (compressed, theora), raw/gray images,
-disparity, confidence, depth_info, object detection, and services. The IMU is
-published at the sim control rate (50 Hz), not 200 Hz.
-"""
+"""Publishes sim frames as zed-ros2-wrapper topics; what is not emulated is in arcus-documentation."""
 
 from __future__ import annotations
 
@@ -86,16 +77,12 @@ class ZedConfig:
     publish_map_tf: bool = True  # map -> odom (pos_tracking.publish_map_tf)
     publish_camera_tf: bool = True  # camera_link -> center -> lenses -> optical (else URDF/RSP)
     publish_mount_tf: bool = True  # base_link <-> camera_link (off when the robot URDF has the mount)
-    # ~/odom and path_odom in the sim world instead of the ZED's own odom (which starts at the
-    # first camera pose). Set by the bridge when it owns odom -> base_link with the ZED TF off:
-    # its odom frame is then the sim world, and the ZED's must match it or RViz draws
-    # path_odom away from the car (by the car's starting pose).
+    # ~/odom and path_odom in the sim world, to match the bridge's odom frame (set by the bridge).
     odom_in_world: bool = False
     enable_24bit_output: bool = False  # video.enable_24bit_output: bgr8 instead of bgra8
     min_depth: float = 0.01
     max_depth: float = 15.0
-    # Per-stream switches (not in the wrapper): off = no topic and, in the sim,
-    # no render pass. The cloud needs depth and the left image (its colours).
+    # Per-stream switches (not in the wrapper): off = no topic and no render pass.
     publish_left: bool = True  # left/color/rect and rgb/color/rect (+ camera_info)
     publish_right: bool = True  # right/color/rect (+ camera_info)
     publish_depth: bool = True  # depth/depth_registered (+ camera_info)
@@ -111,7 +98,6 @@ def _stamp_to_float(stamp: TimeMsg) -> float:
 
 
 class ZedPublisher:
-    """Turns bridge frames into ZED wrapper messages on ``node``."""
 
     def __init__(
         self,
@@ -140,8 +126,7 @@ class ZedPublisher:
         pub = node.create_publisher
 
         def image_pair(prefix: str) -> tuple[Any, list[Any]]:
-            # image + the two camera_info topics the wrapper advertises:
-            # <prefix>/camera_info (image_transport style) and <prefix>/image/camera_info.
+        # The wrapper advertises <prefix>/camera_info and <prefix>/image/camera_info.
             img = pub(Image, root + prefix + "/image", ZED_QOS)
             infos = [
                 pub(CameraInfo, root + prefix + "/camera_info", ZED_QOS),
@@ -202,8 +187,6 @@ class ZedPublisher:
             f"TF {'odom->' + self.frames.camera_link if self.tf else 'off'})"
         )
 
-    # ------------------------------------------------------------ helpers
-
     def _tf_msg(
         self, stamp: TimeMsg, parent: str, child: str, xyz: Any, q: Any
     ) -> TransformStamped:
@@ -223,8 +206,7 @@ class ZedPublisher:
         return t
 
     def set_mount(self, lens_midpoint_xyz: Any, quat_xyzw: Any) -> None:
-        """Place the camera on the robot: the ``zed`` camera of the sim's car model
-        (lens midpoint, ROS body orientation in base_link). Sends the static TFs."""
+        """Place the camera (lens midpoint, ROS body orientation in base_link) and send the static TFs."""
         q = tuple(float(v) for v in quat_xyzw)
         t = make_tf(camera_link_from_lens_midpoint(lens_midpoint_xyz, q), q)
         if self.base_to_camera is not None and np.allclose(t, self.base_to_camera):
@@ -241,8 +223,7 @@ class ZedPublisher:
         if self.cfg.publish_camera_tf:
             tfs += [self._tf_msg(now, *t) for t in zed_static_transforms(self.frames)]
         tfs.append(self._tf_msg(now, *imu_transform(self.frames)))
-        # Hang the robot off the camera when the camera owns odom -> camera_link,
-        # as on a robot whose URDF is rooted at the ZED; otherwise base -> camera.
+        # Camera owns odom -> camera_link: hang the robot off the camera (URDF rooted at the ZED).
         xyz, q = tf_parts(self.base_to_camera)
         if not self.cfg.publish_mount_tf:
             pass  # robot_state_publisher (arcus_description) has base_link -> camera_link
@@ -311,8 +292,6 @@ class ZedPublisher:
         s.status = 1  # deprecated sl::POSITIONAL_TRACKING_STATE::OK
         return s
 
-    # ------------------------------------------------------------ per frame
-
     def publish_imu(
         self,
         stamp: TimeMsg,
@@ -335,9 +314,7 @@ class ZedPublisher:
             imu.linear_acceleration_covariance = est.linear_acceleration_covariance
         else:
             q, gyro, accel = q_true, w_body, a_body
-        # The IMU frame is aligned with the camera (zed_imu_link), so express the
-        # base readings in camera axes (lever arm ignored). Orientation in the
-        # (gravity-aligned) map frame, like the ZED's fused IMU pose.
+        # IMU readings in camera axes (lever arm ignored), orientation in the gravity-aligned map frame.
         r_cam = self.base_to_camera[:3, :3]
         gyro = r_cam.T @ np.asarray(gyro, dtype=np.float64)
         accel = r_cam.T @ np.asarray(accel, dtype=np.float64)
@@ -364,7 +341,6 @@ class ZedPublisher:
         header: dict[str, Any],
         payload: bytes,
     ) -> None:
-        """Images, depth, cloud, odom/pose/paths/TF for one camera frame."""
         zf = header.get("zed_frame")
         if zf is None or self.poses is None or self.base_to_camera is None:
             return
@@ -385,7 +361,6 @@ class ZedPublisher:
         baseline = float(zf.get("baseline", 0.12))
         f = self.frames
 
-        # --- poses (per grab, like the ZED positional tracking)
         pos = header["position"]
         w, x, y, z = header["orientation_wxyz"]
         q_true = (x, y, z, w)
@@ -460,7 +435,6 @@ class ZedPublisher:
                 path.poses = list(poses)
                 pub.publish(path)
 
-        # --- images
         left_info = camera_info_fields(intr)
         right_info = camera_info_fields(intr, baseline, right=True)
         if left is not None and self.left_pub is not None:
@@ -490,7 +464,6 @@ class ZedPublisher:
             for p in self.depth_info_pubs:
                 p.publish(self._info(stamp, f.left_optical, left_info))
 
-        # --- point cloud, at point_cloud_freq
         if self.cloud_pub is None or left is None or not self._cloud_gate.due(t_now):
             return
         bgra = rgb_to_bgra(left)

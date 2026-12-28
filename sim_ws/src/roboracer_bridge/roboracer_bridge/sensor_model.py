@@ -1,21 +1,4 @@
-"""Sensor imperfections and latency for the RoboRacer bridge.
-
-The simulator hands the bridge exact state: the true pose, velocities and
-accelerations. A real car never sees that. This module degrades it the way
-the car's own sensors would, so localization and control are tested against
-realistic inputs:
-
-* :class:`OdomDriftModel` dead-reckons a planar pose from noisy, mis-scaled
-  wheel speed and a biased yaw rate, like VESC wheel odometry. Its pose drifts
-  away from the truth over time; height, roll and pitch stay true.
-* :class:`ImuNoiseModel` adds white noise and a constant per-run bias to the
-  gyro and accelerometer, and lets the reported heading drift with the gyro
-  bias.
-* :class:`DelayLine` runs callbacks a fixed time after they are scheduled, in
-  order, on its own thread: command and sensor latency.
-
-Only the standard library and NumPy are used, so it is testable without ROS.
-"""
+"""Sensor noise, drift and latency models (standard library and NumPy only, testable without ROS)."""
 
 from __future__ import annotations
 
@@ -30,15 +13,13 @@ from typing import Any
 
 import numpy as np
 
-# A single-frame jump of the true pose larger than this (metres) is a teleport
-# (reset, placement, restart), not motion: drifting estimates re-sync to it.
+# A true-pose jump larger than this (m) is a teleport (reset, placement): estimates re-sync.
 TELEPORT_DISTANCE = 0.5
 # Below this true speed (m/s) the wheels are treated as stopped.
 STANDSTILL_SPEED = 0.02
 
 
 def yaw_quat_xyzw(yaw: float) -> tuple[float, float, float, float]:
-    """Quaternion ``(x, y, z, w)`` for a rotation of ``yaw`` about +Z."""
     return (0.0, 0.0, math.sin(yaw / 2.0), math.cos(yaw / 2.0))
 
 
@@ -57,7 +38,6 @@ def quat_multiply_xyzw(
 
 
 def wrap_angle(angle: float) -> float:
-    """Wrap an angle to ``[-pi, pi)``."""
     return (angle + math.pi) % (2.0 * math.pi) - math.pi
 
 
@@ -84,7 +64,6 @@ class ImuNoiseConfig:
 
 @dataclass
 class OdomEstimate:
-    """One odometry output: the drifting pose and the measured body twist."""
 
     position: tuple[float, float, float]
     orientation_xyzw: tuple[float, float, float, float]
@@ -118,14 +97,7 @@ def _diag3(value: float) -> list[float]:
 
 
 class OdomDriftModel:
-    """Dead-reckoned planar odometry from noisy measurements of the true motion.
-
-    ``update`` takes the true pose and body velocities of one frame and returns
-    the odometry a real car would report. The planar pose (x, y, yaw) is
-    integrated from the measured speed and yaw rate, so its error grows with
-    distance driven. It starts at, and re-syncs to, the true pose on the first
-    frame and after any teleport (reset or placement).
-    """
+    """Planar odometry integrated from noisy speed and yaw rate; re-syncs to the truth on a teleport."""
 
     def __init__(self, config: OdomNoiseConfig, rng: np.random.Generator) -> None:
         self.config = config
@@ -184,7 +156,6 @@ class OdomDriftModel:
         if teleported:
             self._resync(px, py, true_yaw)
         else:
-            # Midpoint integration of the measured planar motion.
             mid_yaw = self._yaw + 0.5 * wz_m * dt
             c, s = math.cos(mid_yaw), math.sin(mid_yaw)
             self._x += (vx_m * c - vy_m * s) * dt
@@ -213,12 +184,7 @@ class OdomDriftModel:
 
 
 class ImuNoiseModel:
-    """White noise plus a constant per-run bias on the gyro and accelerometer.
-
-    The reported orientation keeps the true roll and pitch (gravity keeps
-    those observable) but its heading drifts with the gyro's z bias, as an
-    IMU's integrated yaw does. The drift resets on a teleport.
-    """
+    """Gyro/accel noise and per-run bias; heading drifts with the gyro z bias, roll and pitch stay true."""
 
     def __init__(self, config: ImuNoiseConfig, rng: np.random.Generator) -> None:
         self.config = config
@@ -278,12 +244,7 @@ class ImuNoiseModel:
 
 
 class DelayLine:
-    """Runs callbacks ``delay`` seconds after they are scheduled, in FIFO order.
-
-    One worker thread sleeps until the earliest callback is due. With
-    ``delay <= 0`` callbacks run immediately on the caller's thread, so a
-    disabled delay adds no overhead or thread hops.
-    """
+    """Runs callbacks `delay` s after scheduling, FIFO, on one thread (inline when delay <= 0)."""
 
     def __init__(self, delay: float, name: str) -> None:
         self.delay = max(0.0, float(delay))

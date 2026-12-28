@@ -8,10 +8,6 @@ import yaml
 from utils.map_io import find_latest_map_pair, pgm_opener, yaml_opener
 
 
-# ---------------------------------------------------------
-# HELPER FUNCTIONS
-# ---------------------------------------------------------
-
 def get_normal(p_prev, p_next):
     tangent = p_next - p_prev
     tangent = tangent / (np.linalg.norm(tangent) + 1e-6)
@@ -27,7 +23,6 @@ def reorder_points_nearest(points):
     used = np.zeros(len(points), dtype=bool)
     ordered = []
 
-    # Start from leftmost point
     start_idx = np.argmin(points[:, 0])
     current_idx = start_idx
 
@@ -49,7 +44,6 @@ def reorder_points_nearest(points):
 
 
 def point_in_any_contour(contours, point, min_dist=0):
-    """Return True if point is inside any of the given contours (with optional margin)."""
     for c in contours:
         d = cv2.pointPolygonTest(c, (float(point[0]), float(point[1])), True)
         if d >= -min_dist:
@@ -58,27 +52,7 @@ def point_in_any_contour(contours, point, min_dist=0):
 
 
 def generate_other_contour(reference_contours, mode, binary, min_distance=10, max_search=150):
-    """
-    Generate an outer contour from one or more inner contours, or vice versa.
-
-    Parameters
-    ----------
-    reference_contours : list of np.ndarray
-        One or more contours used as the reference (inner or outer).
-    mode : str
-        "outer_from_inner" — probe outward from inner contour(s) to find the outer wall.
-        "inner_from_outer" — probe inward from the outer contour to find inner wall(s).
-    binary : np.ndarray
-        Preprocessed binary image (walls = 255).
-    min_distance : int
-        Minimum probe distance in pixels.
-    max_search : int
-        Maximum probe distance in pixels.
-
-    Returns
-    -------
-    np.ndarray  shape (-1, 1, 2)
-    """
+    """mode outer_from_inner / inner_from_outer: probe along normals (min_distance..max_search px); walls = 255."""
     generated_points = []
 
     for ref_contour in reference_contours:
@@ -91,7 +65,6 @@ def generate_other_contour(reference_contours, mode, binary, min_distance=10, ma
 
             normal = get_normal(p_prev, p_next)
 
-            # Ensure normal points in the correct direction relative to THIS contour
             test_point = p_curr + normal * min_distance
             dist_test = cv2.pointPolygonTest(ref_contour, tuple(test_point.astype(float)), True)
 
@@ -99,12 +72,11 @@ def generate_other_contour(reference_contours, mode, binary, min_distance=10, ma
                 # Normal must point OUTSIDE this inner contour
                 if dist_test >= 0:
                     normal = -normal
-            else:  # inner_from_outer
+            else:
                 # Normal must point INSIDE the outer contour
                 if dist_test < 0:
                     normal = -normal
 
-            # Probe along normal to find the target boundary
             for d in range(min_distance, max_search):
                 probe = p_curr + normal * d
                 x, y = int(probe[0]), int(probe[1])
@@ -120,7 +92,7 @@ def generate_other_contour(reference_contours, mode, binary, min_distance=10, ma
                         generated_points.append(np.array([x, y], dtype=np.int32))
                         break
 
-                else:  # inner_from_outer
+                else:
                     if binary[y, x] != 0:
                         dist_outer = cv2.pointPolygonTest(ref_contour, (float(x), float(y)), True)
                         if dist_outer > min_distance:
@@ -135,14 +107,7 @@ def generate_other_contour(reference_contours, mode, binary, min_distance=10, ma
 
 
 def select_contour(img, contours, title, highlights=None):
-    """
-    Interactive contour picker. LEFT/RIGHT to cycle, ENTER to confirm.
-
-    Parameters
-    ----------
-    highlights : list of np.ndarray or None
-        Already-chosen contours drawn in green for reference.
-    """
+    """Interactive picker: LEFT/RIGHT cycle, ENTER confirm; highlights drawn in green."""
     idx = 0
 
     while True:
@@ -174,15 +139,7 @@ def select_contour(img, contours, title, highlights=None):
 
 
 def autodetect_contours(contours, hierarchy, min_area=5000):
-    """
-    Use RETR_TREE hierarchy to automatically identify the outer contour
-    and all inner contours (islands inside the track).
-
-    Returns
-    -------
-    outer : np.ndarray
-    inners : list of np.ndarray
-    """
+    """Outer contour and inner islands, from the RETR_TREE hierarchy."""
     h = hierarchy[0]  # shape (N, 4): [next, prev, first_child, parent]
 
     # Outer = top-level contour (no parent) with the largest area
@@ -205,10 +162,6 @@ def autodetect_contours(contours, hierarchy, min_area=5000):
 
     return outer, inners
 
-
-# ---------------------------------------------------------
-# PATH HELPERS
-# ---------------------------------------------------------
 
 def _resolve_paths():
     script_dir = os.path.dirname(os.path.abspath(__file__))
@@ -233,10 +186,6 @@ def _write_clean_map_yaml(source_yaml, output_yaml_path, output_pgm_name):
         yaml.safe_dump(cleaned_yaml, f, sort_keys=False)
 
 
-# ---------------------------------------------------------
-# MAIN
-# ---------------------------------------------------------
-
 def main():
     input_yaml_path, input_pgm_path, output_yaml_path, output_pgm_path = _resolve_paths()
     print(
@@ -245,15 +194,9 @@ def main():
         f"  PGM : {os.path.basename(input_pgm_path)}"
     )
 
-    # ---------------------------------------------------------
-    # LOAD IMAGE
-    # ---------------------------------------------------------
     img = pgm_opener(input_pgm_path)
     img = (img * 255).astype(np.uint8)
 
-    # ---------------------------------------------------------
-    # PREPROCESSING
-    # ---------------------------------------------------------
     binary = cv2.inRange(img, 0, 60)
 
     kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
@@ -267,14 +210,8 @@ def main():
             filtered[labels == i] = 255
     binary = filtered
 
-    # ---------------------------------------------------------
-    # FIND CONTOURS (RETR_TREE gives parent/child relationships)
-    # ---------------------------------------------------------
     contours, hierarchy = cv2.findContours(binary, cv2.RETR_TREE, cv2.CHAIN_APPROX_SIMPLE)
 
-    # ---------------------------------------------------------
-    # AUTO-DETECT OUTER + INNERS
-    # ---------------------------------------------------------
     try:
         outer, inners = autodetect_contours(contours, hierarchy, min_area=5000)
         print(
@@ -286,14 +223,11 @@ def main():
         print(f"Auto-detection failed: {e}")
         outer, inners = None, []
 
-    # ---------------------------------------------------------
-    # PREVIEW AUTO-DETECTED RESULT
-    # ---------------------------------------------------------
     if outer is not None:
         preview = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
-        cv2.drawContours(preview, [outer], -1, (0, 0, 255), 3)   # outer = red
+        cv2.drawContours(preview, [outer], -1, (0, 0, 255), 3)
         if inners:
-            cv2.drawContours(preview, inners, -1, (0, 255, 0), 3)  # inners = green
+            cv2.drawContours(preview, inners, -1, (0, 255, 0), 3)
         cv2.putText(
             preview,
             "RED=outer  GREEN=inner(s)  —  press any key",
@@ -310,7 +244,6 @@ def main():
     use_auto = input("Use auto-detected contours? (y/n): ").strip().lower()
 
     if use_auto != "y":
-        # --- Manual selection ---
         contour_list = list(contours)
 
         outer = select_contour(img, contour_list, "Select OUTER contour")
@@ -327,12 +260,6 @@ def main():
             )
             inners.append(inner)
 
-    # ---------------------------------------------------------
-    # HANDLE MISSING CONTOUR (generate automatically)
-    # ---------------------------------------------------------
-    # At this point we always have outer. If inners is empty, generate from outer.
-    # If outer needs to be generated from inners, that path is handled below too.
-
     if not inners:
         gen = input("No inner contour(s). Generate inner automatically from outer? (y/n): ").strip().lower()
         if gen == "y":
@@ -344,13 +271,10 @@ def main():
             else:
                 print("  Could not generate inner contour — check min_distance / max_search.")
 
-    # ---------------------------------------------------------
-    # DRAW FINAL RESULT
-    # ---------------------------------------------------------
     contour_img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
-    cv2.drawContours(contour_img, [outer], -1, (0, 0, 255), 3)   # outer = red
+    cv2.drawContours(contour_img, [outer], -1, (0, 0, 255), 3)
     if inners:
-        cv2.drawContours(contour_img, inners, -1, (0, 255, 0), 3)  # inners = green
+        cv2.drawContours(contour_img, inners, -1, (0, 255, 0), 3)
 
     cv2.putText(
         contour_img,
@@ -365,9 +289,6 @@ def main():
     cv2.waitKey(0)
     cv2.destroyAllWindows()
 
-    # ---------------------------------------------------------
-    # SAVE RESULT
-    # ---------------------------------------------------------
     h_img, w_img = img.shape
     contour_only = np.ones((h_img, w_img), dtype=np.uint8) * 255
 

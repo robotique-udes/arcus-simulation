@@ -8,29 +8,17 @@ from PIL import Image
 
 
 def pgm_opener(path):
-    """Opens an image file and normalizes pixel values to [0, 1]."""
     img = Image.open(path).convert("L")
     return np.array(img) / 255.0
 
 
 def yaml_opener(path):
-    """Loads a YAML file and returns its contents as a dict."""
     with open(path, "r") as f:
         return yaml.safe_load(f)
 
 
 def save_csv(data, filename, speeds=None):
-    """
-    Saves waypoint rows to a CSV file.
-
-    Parameters
-    ----------
-    data     : list of tuples  e.g. [(x0,y0), (x1,y1), ...]
-    filename : str             path WITHOUT the .csv extension
-    speeds   : list/np.ndarray or None
-        If provided, each output row is written as (x, y, speed).
-        Length must match len(data).
-    """
+    """Write rows (x, y[, speed]) to filename + .csv."""
     filepath = filename + ".csv"
     with open(filepath, "w", newline="") as f:
         writer = csv.writer(f, delimiter=",")
@@ -52,17 +40,7 @@ def save_csv(data, filename, speeds=None):
 
 
 def find_latest_map_pair(map_folder):
-    """
-    Finds the newest timestamped YAML/PGM pair in map_folder.
-
-    Expected filename style includes a timestamp token like YYYYMMDD_HHMMSS,
-    e.g. slam_map_20260314_130422.yaml and matching .pgm.
-
-    Returns
-    -------
-    tuple(str, str)
-        (yaml_filename, pgm_filename)
-    """
+    """Newest YAML/PGM pair, by the YYYYMMDD_HHMMSS timestamp in the name: (yaml, pgm)."""
     ts_pattern = re.compile(r"(\d{8}_\d{6})")
     candidates = []
 
@@ -113,11 +91,7 @@ def find_latest_csv(csv_folder):
 
 
 def load_csv_xy(filepath):
-    """
-    Loads (x, y) points from a raceline CSV.
-
-    Accepts rows with at least two numeric columns, e.g. (x, y) or (x, y, speed).
-    """
+    """(x, y) from a CSV with at least two numeric columns."""
     points = []
     with open(filepath, "r", newline="") as f:
         reader = csv.reader(f, delimiter=",")

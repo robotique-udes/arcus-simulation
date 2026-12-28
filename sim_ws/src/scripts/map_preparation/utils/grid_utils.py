@@ -4,14 +4,7 @@ from .constants import FREE, OCCUPIED, UNKNOWN
 
 
 def grid_generator(loaded_yaml, img):
-    """
-    Builds a discrete occupancy grid from a grayscale map image and its
-    associated YAML metadata.
-
-    Returns
-    -------
-    np.ndarray of int8 with values UNKNOWN(-1), FREE(0), OCCUPIED(100)
-    """
+    """int8 grid: UNKNOWN(-1), FREE(0), OCCUPIED(100)."""
     mode = loaded_yaml["mode"]
     negate = loaded_yaml["negate"]
     occ_thr = loaded_yaml["occupied_thresh"]
@@ -36,12 +29,7 @@ def grid_generator(loaded_yaml, img):
 
 
 def world_to_grid(world_pos, origin, resolution, height):
-    """
-    Converts real-world (x, y) metres into (row, col) grid indices.
-
-    The Y axis is flipped because image rows grow downward while the ROS
-    world frame grows upward.
-    """
+    """World (x, y) m -> (row, col); Y is flipped because image rows grow downward."""
     x, y = world_pos[:2]
     ox, oy = origin[:2]
 
@@ -53,10 +41,7 @@ def world_to_grid(world_pos, origin, resolution, height):
 
 
 def grid_to_world(grid_pos, origin, resolution, height):
-    """
-    Converts (row, col) grid indices back to real-world (x, y) in metres.
-    Exact inverse of world_to_grid.
-    """
+    """Inverse of world_to_grid."""
     row, col = grid_pos
     ox, oy = origin[:2]
 

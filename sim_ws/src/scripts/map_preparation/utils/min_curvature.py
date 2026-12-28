@@ -6,15 +6,7 @@ from scipy.spatial import KDTree
 import networkx as nx
 
 
-# ---------------------------------------------------------
-# GRAPH-BASED CENTERLINE ORDERING
-# ---------------------------------------------------------
-
 def _build_skeleton_graph(points: np.ndarray) -> nx.Graph:
-    """
-    Connect skeleton pixels into a graph by linking each point to its
-    8-connected neighbors that also exist in the point set.
-    """
     G = nx.Graph()
     G.add_nodes_from(range(len(points)))
 
@@ -36,12 +28,10 @@ def _build_skeleton_graph(points: np.ndarray) -> nx.Graph:
 
 
 def _find_junction_nodes(G: nx.Graph) -> list:
-    """Nodes with degree >= 3 are branch points / junctions."""
     return [n for n, d in G.degree() if d >= 3]
 
 
 def _snap_anchor_indices(points: np.ndarray, anchor_points) -> list:
-    """Map user-provided anchor points to the nearest skeleton nodes."""
     if anchor_points is None:
         return []
 
@@ -69,7 +59,6 @@ def _snap_anchor_indices(points: np.ndarray, anchor_points) -> list:
 
 
 def _path_from_anchor_indices(G: nx.Graph, anchor_indices: list) -> list:
-    """Build an ordered closed path by stitching shortest paths between anchors."""
     if len(anchor_indices) < 2:
         return []
 
@@ -90,10 +79,6 @@ def _path_from_anchor_indices(G: nx.Graph, anchor_indices: list) -> list:
 
 
 def _remove_spurs(G: nx.Graph, min_spur_length: int = 20) -> nx.Graph:
-    """
-    Iteratively prune dead-end branches shorter than min_spur_length edges.
-    This is the graph equivalent of skeleton pruning.
-    """
     G = G.copy()
     changed = True
     while changed:
@@ -121,43 +106,21 @@ def _remove_spurs(G: nx.Graph, min_spur_length: int = 20) -> nx.Graph:
 
 
 def order_centerline(points, min_spur_length: int = 20, anchor_points=None) -> list:
-    """
-    Order centerline points by tracing the skeleton as a graph.
-
-    Handles tracks with multiple loops (e.g. a main loop + hairpin) by:
-      1. Building a pixel-connectivity graph from skeleton points
-      2. Pruning short spur branches
-    3. Tracing via DFS from a junction node to visit all branches
-    4. Optionally following a user-selected route through the skeleton
-
-    Parameters
-    ----------
-    points         : array-like (N, 2)  row-col skeleton pixels
-    min_spur_length: int  prune branches shorter than this many pixels
-    anchor_points   : optional ordered list of (row, col) points that define
-                      the general route to follow through the skeleton
-
-    Returns
-    -------
-    list of (row, col) tuples in traversal order
-    """
+    """Order (row, col) skeleton pixels into a closed route, following anchor_points if given."""
     pts = np.array(points, dtype=int)
     if len(pts) == 0:
         return []
 
     G = _build_skeleton_graph(pts)
 
-    # Keep only the largest connected component
     largest_cc = max(nx.connected_components(G), key=len)
     G = G.subgraph(largest_cc).copy()
 
-    # Prune spurs
     G = _remove_spurs(G, min_spur_length=min_spur_length)
 
     if len(G.nodes) == 0:
         return list(map(tuple, pts))
 
-    # Keep largest component again after pruning
     largest_cc = max(nx.connected_components(G), key=len)
     G = G.subgraph(largest_cc).copy()
 
@@ -174,12 +137,10 @@ def order_centerline(points, min_spur_length: int = 20, anchor_points=None) -> l
             return [tuple(pts[i]) for i in path]
 
     if not junctions:
-        # Simple loop or chain — DFS from a degree-1 endpoint or any node
         endpoints = [n for n, d in G.degree() if d == 1]
         start = endpoints[0] if endpoints else list(G.nodes)[0]
         path = list(nx.dfs_preorder_nodes(G, source=start))
     else:
-        # Track has branches (hairpin, chicane, etc.)
         # Try a few junction starts and keep the one that visits the most nodes
         best_path = []
         for start in junctions[:3]:
@@ -191,17 +152,11 @@ def order_centerline(points, min_spur_length: int = 20, anchor_points=None) -> l
     return [tuple(pts[i]) for i in path]
 
 
-# ---------------------------------------------------------
-# PATH PROCESSING
-# ---------------------------------------------------------
-
 def resample_path(path, num_points=500):
     pts = np.array(path, dtype=float)
 
-    # close loop
     pts = np.vstack([pts, pts[0]])
 
-    # arc length
     d = np.sqrt(np.sum(np.diff(pts, axis=0)**2, axis=1))
     s = np.concatenate([[0], np.cumsum(d)])
 
@@ -237,10 +192,6 @@ def compute_normals(path):
     return normals
 
 
-# ---------------------------------------------------------
-# TRACK WIDTH RAYCASTING
-# ---------------------------------------------------------
-
 def compute_track_widths(
     smooth_raceline,
     normals,
@@ -249,16 +200,7 @@ def compute_track_widths(
     max_width=10.0,
     vehicle_width=0.0
 ):
-    """
-    Computes left/right drivable widths by raycasting along grid-space normals.
-
-    All inputs MUST be in grid coordinates:
-        - smooth_raceline: (row, col)
-        - normals: (dr, dc) in grid frame
-
-    Returns:
-        w_left, w_right in metres
-    """
+    """Left/right drivable widths (m) by raycasting along normals; inputs in grid (row, col)."""
 
     n = len(smooth_raceline)
 
@@ -277,9 +219,6 @@ def compute_track_widths(
         dr /= norm
         dc /= norm
 
-        # -------------------------
-        # RIGHT side (+ normal)
-        # -------------------------
         dist = 0.0
         for s in range(1, max_steps):
             rr = int(round(r + dr * s))
@@ -294,9 +233,6 @@ def compute_track_widths(
 
         w_right[i] = dist
 
-        # -------------------------
-        # LEFT side (- normal)
-        # -------------------------
         dist = 0.0
         for s in range(1, max_steps):
             rr = int(round(r - dr * s))
@@ -318,10 +254,6 @@ def compute_track_widths(
 
     return w_left_safe, w_right_safe
 
-
-# ---------------------------------------------------------
-# DEBUG / VISUALIZATION
-# ---------------------------------------------------------
 
 def debug_show_centerline_pipeline(
     occupancy_grid,
@@ -390,17 +322,6 @@ def plot_widths_simple(
 
 
 def debug_plot_normals(occupancy_grid, path, normals, stride=1, scale=10):
-    """
-    Visualize normals along a path.
-
-    Parameters
-    ----------
-    occupancy_grid : np.ndarray
-    path           : list[(row, col)]
-    normals        : np.ndarray (Nx2)
-    stride         : int   (plot every Nth normal)
-    scale          : float (length of arrows)
-    """
 
     pts = np.array(path, dtype=float)
     norms = np.array(normals, dtype=float)
@@ -439,14 +360,7 @@ def debug_plot_solver_inputs(
     resolution,
     stride=5,
 ):
-    """
-    Debug plot to verify:
-    - normals are correct
-    - widths are correct
-    - units are consistent
-
-    Must be called RIGHT before solver.
-    """
+    """Debug plot of normals and widths; call right before the solver."""
 
     pts = np.array(centerline)
     normals = np.array(normals)
@@ -483,10 +397,6 @@ def debug_plot_solver_inputs(
     plt.show()
 
 
-# ---------------------------------------------------------
-# MIN-CURVATURE SOLVER
-# ---------------------------------------------------------
-
 def solve_min_curvature_raceline(
     centerline,
     normals,
@@ -498,7 +408,6 @@ def solve_min_curvature_raceline(
     p = np.array(centerline, dtype=float)   # (N, 2) in pixels
     n = np.array(normals, dtype=float)      # (N, 2) unit vectors in pixel frame
 
-    # Re-normalise defensively
     norms = np.linalg.norm(n, axis=1, keepdims=True)
     norms = np.where(norms < 1e-9, 1.0, norms)
     n = n / norms
@@ -512,7 +421,6 @@ def solve_min_curvature_raceline(
     alpha = cp.Variable(N)
     alpha_expanded = cp.reshape(alpha, (N, 1))
 
-    # raceline in pixel space: (N, 2)
     r = p + cp.multiply(alpha_expanded, n)
 
     # Wrap-around second differences (closed loop)
@@ -568,12 +476,6 @@ def plot_raceline_result(
     resolution=None,
     title="Minimum Curvature Raceline",
 ):
-    """
-    Visual comparison plot:
-    - centerline (blue)
-    - optimized raceline (red)
-    - optional width rays
-    """
 
     plt.figure(figsize=(8, 8))
     plt.imshow(occupancy_grid, cmap="gray", origin="upper")
@@ -611,12 +513,7 @@ def solve_min_curvature_from_raceline(
     smoothness_weight=1e-4,
     debug=False,
 ):
-    """
-    Solve min-curvature using a provided raceline as the reference path.
-
-    Returns:
-        raceline_px, alpha, normals, w_left, w_right
-    """
+    """Return raceline_px, alpha, normals, w_left, w_right."""
     if raceline is None or len(raceline) < 3:
         return np.array(raceline, dtype=float), np.zeros(0), None, None, None
 

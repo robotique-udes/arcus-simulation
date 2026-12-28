@@ -63,7 +63,7 @@ void WaypointsPublisher::loadWaypointsFromCSV(void)
         geometry_msgs::msg::PoseStamped poseStamped;
         poseStamped.pose.position.x = std::stod(xPos);
         poseStamped.pose.position.y = std::stod(yPos);
-        poseStamped.pose.orientation.w = 1.0;  // Neutral orientation
+        poseStamped.pose.orientation.w = 1.0;
 
         poseStamped.header.frame_id = "map";
         poseStamped.header.stamp = this->now();

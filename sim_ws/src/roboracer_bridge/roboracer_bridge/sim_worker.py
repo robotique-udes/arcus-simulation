@@ -1,10 +1,4 @@
-"""RoboRacer Sim worker process (runs under uv / Python 3.13).
-
-Runs ``roboracer_sim`` (with optional live 3-D browser viewer on port 8766),
-accepts Ackermann and control commands over a local TCP socket, and streams
-full vehicle state, IMU, 2-D LiDAR, RGB/depth camera frames, joint states,
-and racing telemetry to the ROS 2 bridge node.
-"""
+"""RoboRacer Sim worker (uv, Python 3.13): runs the sim and streams frames to bridge_node over TCP."""
 
 from __future__ import annotations
 
@@ -26,17 +20,7 @@ from roboracer_bridge.protocol import send_frame, world_to_body_vec
 
 
 def _camera_model(model: Any) -> Any:
-    """A copy of ``model`` for camera rendering, with the world's solid objects visible.
-
-    Track props (cones, trees, barriers placed in the map editor) exist in the
-    physics only as static collision boxes in geom group 3, which MuJoCo hides
-    by default (vehicle.xml puts collision geoms there too). The browser
-    viewer draws their meshes separately. Like the sim's own depth camera
-    (``depth_scene``), show every static world geom that collides; the car's
-    collision geoms stay hidden, so they don't cover the lens. Only primitive
-    shapes: the terrain's collision plane / heightfield and collision meshes
-    duplicate visuals that are already drawn (in colour).
-    """
+    """Copy of model for cameras: shows static world collision geoms (props exist only as group-3 boxes), hides the car's."""
     import copy
 
     import mujoco
@@ -53,7 +37,6 @@ def _camera_model(model: Any) -> Any:
 
 
 def _open_rgb_renderer(model: Any, width: int, height: int) -> tuple[Any, Any, Any]:
-    """Try creating a MuJoCo offscreen RGB renderer: (renderer, mj_data, camera model) or Nones."""
     import mujoco
     from roboracer_sim.replay.depth_camera import _offscreen_renderer
 
@@ -71,12 +54,7 @@ def _open_rgb_renderer(model: Any, width: int, height: int) -> tuple[Any, Any, A
 
 
 class _StereoRenderer:
-    """Renders a ZED X style stereo pair (plus left metric depth) from the ``zed`` camera.
-
-    The model's ``zed`` camera sits midway between the two lenses, so each view
-    moves it half a baseline along its own right axis. Rectified pinhole views:
-    no distortion, parallel optical axes, same intrinsics for both eyes.
-    """
+    """ZED X stereo pair + left depth: the zed camera is the lens midpoint, each eye moves half a baseline."""
 
     def __init__(self, model: Any, width: int, height: int, baseline: float) -> None:
         import mujoco
@@ -110,9 +88,7 @@ class _StereoRenderer:
     def render(
         self, qpos: np.ndarray, views: Sequence[str] = VIEWS
     ) -> dict[str, np.ndarray]:
-        """Render the requested views: ``left``/``right`` RGB (uint8 HxWx3) and
-        ``depth`` (left eye, float32 metres along the optical axis). Each view
-        is a full render pass, so leaving one out saves its cost."""
+        """Each requested view (left, right, depth) is one render pass."""
         self.data.qpos[:] = qpos
         self._mujoco.mj_kinematics(self.model, self.data)
         self._mujoco.mj_camlight(self.model, self.data)
@@ -134,7 +110,6 @@ class _StereoRenderer:
 
 
 class SimServer:
-    """Manages the TCP connection and command queue for the sim loop."""
 
     def __init__(self, host: str, port: int) -> None:
         self.host = host
@@ -272,12 +247,7 @@ class SimServer:
 
 
 def _xml_lidar_mount() -> dict[str, float]:
-    """``mount_x``/``mount_z`` for LidarConfig from the ``lidar`` site in vehicle.xml.
-
-    The sim's 2-D lidar is cast from LidarConfig's mount (forward and up in the
-    chassis frame, no sideways offset or tilt), not from the site, so read the
-    site here: the car XML stays the single source of truth for sensor mounts.
-    """
+    """LidarConfig mount from the lidar site, so vehicle.xml stays the only source of sensor mounts."""
     import xml.etree.ElementTree as ET
 
     from roboracer_sim.model import VEHICLE_XML_PATH
@@ -302,11 +272,7 @@ def _xml_lidar_mount() -> dict[str, float]:
 
 
 def _base_frame(env: Any) -> tuple[np.ndarray, np.ndarray]:
-    """The XML's ``base_link`` site (rear axle) in the chassis body frame.
-
-    Returns ``(p, R)``: position and rotation of base_link relative to the
-    chassis origin. Falls back to the chassis origin if the site is missing.
-    """
+    """(p, R) of the base_link site (rear axle) in the chassis frame; chassis origin if missing."""
     import mujoco
 
     model = env.model_mujoco
@@ -325,12 +291,7 @@ def _base_frame(env: Any) -> tuple[np.ndarray, np.ndarray]:
 
 
 def _sensor_mounts(env: Any, base: tuple[np.ndarray, np.ndarray]) -> dict[str, dict[str, list[float]]]:
-    """Sensor poses in the base_link frame (the XML's ``base_link`` site), from the compiled car model.
-
-    ``camera`` is the ``zed`` camera (the lens midpoint) with a ROS body-frame
-    orientation (x forward, y left, z up); ``lidar`` is where the sim actually
-    casts the scan from (LidarConfig, read from the XML's ``lidar`` site).
-    """
+    """Sensor poses in base_link: camera = zed lens midpoint (ROS body axes), lidar = LidarConfig mount."""
     import mujoco
 
     model = env.model_mujoco
@@ -434,7 +395,6 @@ def _optional_scalar(val: Any) -> float | None:
 
 
 class _BridgePublisher:
-    """Packages step outputs into binary frames for the ROS 2 bridge node."""
 
     def __init__(
         self,
@@ -539,11 +499,7 @@ class _BridgePublisher:
             self.last_cam_time = self.sim_time
 
     def rebind(self, env: Any) -> None:
-        """Switch to a rebuilt physics (the viewer's map editor adding props).
-
-        Reopens the cameras on the new model, so they see the new props; sim
-        time carries on.
-        """
+        """Switch to a rebuilt physics (props added in the viewer); reopens the cameras."""
         sim_time, last_cam, step_idx = self.sim_time, self.last_cam_time, self.step_idx
         prev_vel = self.prev_vel_world
         self.close()
@@ -628,8 +584,7 @@ class _BridgePublisher:
         )
         if cam_due and self.stereo is not None:
             self._advance_cam_schedule()
-            # Every camera tick is announced, even with no views rendered: the
-            # ZED pose/odom/TF are published per grab.
+            # Announce every camera tick, even with no views: ZED pose/odom/TF publish per grab.
             zed_frame = {
                 "width": int(self.stereo.renderer.width),
                 "height": int(self.stereo.renderer.height),
@@ -750,7 +705,6 @@ class _BridgePublisher:
 
 
 def _run_with_viewer(args: argparse.Namespace, track_id: str, server: SimServer) -> None:
-    """Run TeleopSession + FastAPI 3-D browser viewer alongside the ROS 2 bridge."""
     import uvicorn
     from roboracer_sim import LidarConfig
     from roboracer_sim.replay.teleop import TeleopSession, create_live_app
@@ -805,9 +759,7 @@ def _run_with_viewer(args: argparse.Namespace, track_id: str, server: SimServer)
 
     session._step = _RosStepProxy(session._step)  # type: ignore[assignment]
 
-    # Placing props in the viewer's map editor rebuilds the physics and installs
-    # a new env and step function (TeleopSession._install): wrap the new step
-    # again, and reopen the cameras on the new model so they see the props.
+    # Adding props rebuilds the physics (TeleopSession._install): rewrap the step and reopen the cameras.
     orig_install = session._install
 
     def _install(built: dict[str, Any], *args: Any, **kwargs: Any) -> None:
@@ -840,7 +792,6 @@ def _run_with_viewer(args: argparse.Namespace, track_id: str, server: SimServer)
 
 
 def _run_headless(args: argparse.Namespace, track_id: str, server: SimServer) -> None:
-    """Run headless MuJoCo C-engine loop without the browser viewer."""
     import jax
     from roboracer_sim import ActionConfig, EnvConfig, LidarConfig, TrackConfig, make
     from roboracer_sim.replay.teleop import _WorldStep
@@ -859,10 +810,7 @@ def _run_headless(args: argparse.Namespace, track_id: str, server: SimServer) ->
 
     key = jax.random.PRNGKey(args.seed)
     _, state = reset_fn(key)
-    # Compile the step before saying "ready" (its first call would otherwise
-    # stall the first frame). Placement (/initialpose) compiles in the
-    # background so it doesn't delay startup or freeze the sim on first use.
-    # Both come from the on-disk cache after the first launch.
+    # Compile the step before "ready"; placement compiles in the background. Both cached on disk.
     t0 = time.perf_counter()
     world_step(np.int32(0), state, np.zeros(2, dtype=np.float32))
     _, state = reset_fn(key)  # discard the warm-up step
@@ -990,14 +938,11 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args(argv)
 
-    # MuJoCo locks in its GL backend on first import; default to headless EGL on
-    # Linux so Docker/X11 forwarding never triggers a fatal GLX BadAccess error.
+    # MuJoCo picks its GL backend on first import: EGL avoids GLX BadAccess under Docker/X11.
     if sys.platform.startswith("linux"):
         os.environ.setdefault("MUJOCO_GL", "egl")
 
-    # Persistent JAX compilation cache (~/.cache/roboracer_sim/jax, the
-    # roboracer_cache Docker volume): only the first launch per track and
-    # settings compiles; later launches load the programs from disk.
+    # Persistent JAX cache (roboracer_cache volume): only the first launch per track compiles.
     try:
         from roboracer_sim.jax_cache import enable_compilation_cache
 

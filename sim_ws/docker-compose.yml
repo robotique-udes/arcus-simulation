@@ -11,8 +11,7 @@ x-sim: &sim
     - ROS_DOMAIN_ID=1
     - RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
     - ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
-    # lo isn't multicast-capable, so Cyclone falls back to unicast discovery with
-    # auto participant indices (default max 9 => only 10 ROS processes). Raise it.
+    # lo has no multicast: Cyclone's unicast discovery allows only 10 ROS processes by default.
     - "CYCLONEDDS_URI=<CycloneDDS><Domain><Discovery><ParticipantIndex>auto</ParticipantIndex><MaxAutoParticipantIndex>100</MaxAutoParticipantIndex></Discovery></Domain></CycloneDDS>"
   network_mode: host
   stdin_open: true
@@ -20,7 +19,7 @@ x-sim: &sim
   working_dir: /sim_ws
 
 services:
-  arcus:  # 2D stack; same service and container name as before, for the team's arcus-* aliases
+  arcus:  # 2D stack
     <<: *sim
     container_name: arcus
     volumes:
@@ -29,10 +28,10 @@ services:
       - /tmp/.X11-unix:/tmp/.X11-unix:rw
       - /etc/nsswitch.conf:/etc/nsswitch.conf:ro
       - /var/run/avahi-daemon/socket:/var/run/avahi-daemon/socket
-      # RoboRacer Sim state that should survive container rebuilds (shared by both stacks):
-      - roboracer_cache:/root/.cache/roboracer_sim # JAX compile cache (skips the ~40 s first compile)
-      - roboracer_data:/root/.local/share/roboracer_sim # custom maps, saved racing lines, props
-      # uv's Python 3.13 and package cache, which the sim's .venv links to
+      # Survive rebuilds, shared by both stacks:
+      - roboracer_cache:/root/.cache/roboracer_sim # JAX compile cache
+      - roboracer_data:/root/.local/share/roboracer_sim # maps, racing lines, props
+      # uv Python 3.13 + cache (the sim's .venv links to it)
       - uv_python:/root/.local/share/uv
       - uv_cache:/root/.cache/uv
 
@@ -46,10 +45,10 @@ services:
       - /tmp/.X11-unix:/tmp/.X11-unix:rw
       - /etc/nsswitch.conf:/etc/nsswitch.conf:ro
       - /var/run/avahi-daemon/socket:/var/run/avahi-daemon/socket
-      # RoboRacer Sim state that should survive container rebuilds (shared by both stacks):
-      - roboracer_cache:/root/.cache/roboracer_sim # JAX compile cache (skips the ~40 s first compile)
-      - roboracer_data:/root/.local/share/roboracer_sim # custom maps, saved racing lines, props
-      # uv's Python 3.13 and package cache, which the sim's .venv links to
+      # Survive rebuilds, shared by both stacks:
+      - roboracer_cache:/root/.cache/roboracer_sim # JAX compile cache
+      - roboracer_data:/root/.local/share/roboracer_sim # maps, racing lines, props
+      # uv Python 3.13 + cache (the sim's .venv links to it)
       - uv_python:/root/.local/share/uv
       - uv_cache:/root/.cache/uv
 

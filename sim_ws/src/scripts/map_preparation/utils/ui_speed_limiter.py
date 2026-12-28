@@ -6,25 +6,7 @@ from .viz import build_vis
 
 
 def pick_speed_zones(occupancy_grid):
-    """
-    Open an interactive map window to draw one or more polygons and assign a max speed.
-
-    Controls
-    --------
-    - Left-click on map: add a vertex to the current polygon.
-    - Right-click on map: undo last vertex in the current polygon.
-    - Enter max speed in textbox before committing a polygon.
-    - New Polygon button: commit current polygon (min 3 vertices) and start a new one.
-    - Save button: commit current polygon if valid and exit with all polygons.
-    - Cancel button: discard and exit.
-
-    Returns
-    -------
-    list[dict] | None
-        Polygons represented as dictionaries:
-        {"points": [(row, col), ...], "max_speed": float}
-        Returns None when cancelled or when nothing valid is drawn.
-    """
+    """Draw polygons with a max speed: [{points: [(row, col)], max_speed}] or None (controls in arcus-documentation)."""
     return _pick_polygons_internal(occupancy_grid, with_speed=True)
 
 

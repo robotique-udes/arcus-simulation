@@ -22,43 +22,7 @@ def edit_raceline_with_drag(
     final_preview_points=None,
     max_redraw_hz=24,
 ):
-    """
-    Opens an interactive editor to drag sparse control handles and reshape an
-    already generated loop raceline.
-
-    Parameters
-    ----------
-    occupancy_grid : np.ndarray
-    initial_path   : list[(row, col)]
-        Input loop path (typically A* output or its smoothed version).
-    handle_stride  : int
-        Every Nth point from the input path becomes a draggable handle.
-    smoothing_factor : float
-        Spline smoothing used to rebuild the edited raceline preview/output.
-    lock_start : bool
-        If True, start/finish handle (index 0) cannot be dragged.
-    adaptive_handles : bool
-        If True, adds extra handles in high-curvature areas.
-    curvature_handle_ratio : float
-        Fraction of points considered as additional curvature-based handles.
-    min_handle_spacing : int
-        Minimum spacing (in source indices) between selected handles.
-    drag_influence_radius : int
-        Number of neighboring control points on each side that are softly
-        pulled along when a handle is dragged.
-    drag_preview_points : int
-        Number of preview points while dragging (low for responsiveness).
-    final_preview_points : int or None
-        Number of preview points on release/confirm (high for quality).
-        If None, uses max(400, len(initial_path)).
-    max_redraw_hz : float
-        Redraw rate cap while dragging.
-
-    Returns
-    -------
-    list[(row, col)] | None
-        Edited path if confirmed, or None if cancelled.
-    """
+    """Drag handles to reshape a loop raceline: edited [(row, col)] or None (parameters in arcus-documentation)."""
     if not initial_path or len(initial_path) < 6:
         print("[drag editor] Path too short for interactive editing.")
         return initial_path

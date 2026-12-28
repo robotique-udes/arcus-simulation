@@ -1,18 +1,6 @@
-"""Export the RoboRacer car (MuJoCo vehicle model) as a URDF for RViz.
+"""Export the sim car as a URDF. Usage: uv run --directory <roboracer_sim> python urdf_export.py --out-dir DIR
 
-Runs in the sim's uv environment (needs mujoco + roboracer_sim):
-
-    uv run --directory <roboracer_sim> python urdf_export.py --out-dir DIR
-
-Writes DIR/car.urdf and DIR/meshes/*.stl. Meshes are written from the *compiled*
-model, because MuJoCo re-centres every mesh at compile time and moves the geom
-to compensate; the original STL files would sit in the wrong place.
-
-Links follow the MuJoCo bodies under ``chassis``. The root link ``base_link`` is
-the XML's ``base_link`` site (rear axle), the frame the bridge uses for odom; the
-chassis body hangs off it as link ``chassis`` through a fixed joint. Joint names are the MuJoCo
-joint names, the same ones the bridge publishes on /joint_states, so
-robot_state_publisher animates steering, suspension and wheel spin.
+Meshes come from the compiled model: MuJoCo re-centres meshes at compile time, so the source STLs would be misplaced.
 """
 
 from __future__ import annotations
@@ -76,10 +64,7 @@ def export(
     root_link: str = "base_link",
     mesh_uri: str | None = None,
 ) -> str:
-    """Write the URDF. ``root_link`` is the ``root_link`` site of ``root_body`` if it
-    has one (the body becomes link ``root_body``), else the body origin itself.
-    ``mesh_uri`` (e.g. ``package://arcus_description/meshes/car``) replaces the
-    absolute ``file://`` paths of the meshes, for a URDF that is committed and shared."""
+    """root_link: the root_link site of root_body, else its origin. mesh_uri replaces the file:// mesh paths."""
     import mujoco
 
     mesh_dir = os.path.join(out_dir, "meshes")

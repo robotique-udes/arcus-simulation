@@ -28,13 +28,7 @@ def _coeff_to_color(c):
 
 
 def _arc_indices(idx1, idx2, n, flipped):
-    """
-    Return the list of waypoint indices for one of the two arcs between idx1 and idx2
-    on a closed loop of length n.
-
-    flipped=False → the arc that goes directly idx1 … idx2 (shorter if idx2 > idx1)
-    flipped=True  → the wrap-around arc idx2 … n-1, 0 … idx1
-    """
+    """Indices of one arc between idx1 and idx2 on a closed loop of n (flipped: the wrap-around arc)."""
     a, b = sorted([idx1, idx2])
     if not flipped:
         return list(range(a, b + 1))
@@ -43,7 +37,6 @@ def _arc_indices(idx1, idx2, n, flipped):
         return list(range(b, n)) + list(range(0, a + 1))
 
 
-# ── Layout constants ──────────────────────────────────────────────────────────
 #  0.010  buttons    h=0.045  top=0.055
 #  0.066  status     (fig.text, single line)
 #  0.093  slider     h=0.030  top=0.123
@@ -62,21 +55,7 @@ _W     = _RIGHT - _LEFT
 
 
 class SpeedCoefficientEditor:
-    """
-    Interactive editor to assign speed coefficients (0–2) to waypoint segments.
-
-    Two waypoints always define two arcs on a closed loop.  After selecting
-    both endpoints the active arc is highlighted in bright blue; the other arc
-    is shown dimmed.  Click "Flip arc" to switch which arc is active before
-    applying the coefficient.
-
-    Workflow:
-    1. Click waypoint A.
-    2. Click waypoint B  →  one arc lights up, the other dims.
-    3. Click "Flip arc" if you want the other arc.
-    4. Adjust slider  →  click Apply.
-    5. Repeat or Save & Close.
-    """
+    """Assign speed coefficients (0-2) to waypoint arcs; workflow in arcus-documentation."""
 
     def __init__(self, occupancy_grid, waypoints_path, map_metadata=None):
         self.occupancy_grid = occupancy_grid
@@ -93,21 +72,19 @@ class SpeedCoefficientEditor:
         self._load_waypoints()
 
         self.selected_indices  = []
-        self.current_segment   = None   # list of indices in active arc
+        self.current_segment   = None
         self.arc_flipped       = False
 
         self.fig               = None
         self.ax                = None
         self.scatter_selected  = None
-        self.scatter_segment   = None   # active arc — bright blue squares
-        self.scatter_other_arc = None   # inactive arc — dim grey squares
+        self.scatter_segment   = None
+        self.scatter_other_arc = None
         self.slider_coeff      = None
         self.text_coeff        = None
         self.text_status       = None
         self.btn_flip          = None
         self.result            = None
-
-    # ── I/O ──────────────────────────────────────────────────────────────────
 
     def _load_waypoints(self):
         try:
@@ -136,8 +113,6 @@ class SpeedCoefficientEditor:
             print(f"[SpeedCoefficientEditor] Save error: {e}")
             return False
 
-    # ── Main entry point ──────────────────────────────────────────────────────
-
     def edit(self):
         """Open the editor. Returns True if saved, False if cancelled."""
         if len(self.waypoints_world) < 2:
@@ -160,18 +135,15 @@ class SpeedCoefficientEditor:
 
         self._draw_raceline()
 
-        # Selected endpoint markers
         self.scatter_selected = self.ax.scatter(
             [], [], c='#00ffff', s=280, marker='o',
             edgecolors='white', linewidth=2.0, zorder=6
         )
-        # Active arc — bright blue squares
         self.scatter_segment = self.ax.scatter(
             [], [], c='#1f88ff', s=28, marker='s',
             edgecolors='#00ccff', linewidth=0.6,
             zorder=4, alpha=0.85
         )
-        # Inactive arc — dim, so user can see which arc they're NOT editing
         self.scatter_other_arc = self.ax.scatter(
             [], [], c='#3a3a5a', s=14, marker='s',
             edgecolors='none', linewidth=0,
@@ -184,7 +156,6 @@ class SpeedCoefficientEditor:
             color="white", fontsize=11, weight='bold', pad=10
         )
 
-        # ── Colour bar ────────────────────────────────────────────────────────
         ax_cb     = self.fig.add_axes([_LEFT, _CB_Y, _W, _CB_H])
         cb_vals   = np.linspace(0, 2, 256)
         cb_colors = np.array([_coeff_to_color(v) for v in cb_vals])
@@ -198,7 +169,6 @@ class SpeedCoefficientEditor:
         for sp in ax_cb.spines.values():
             sp.set_edgecolor("#333355")
 
-        # ── Slider + readout ──────────────────────────────────────────────────
         ax_sld = self.fig.add_axes([_LEFT, _SLD_Y, _W * 0.74, _SLD_H],
                                     facecolor='#1f1f38')
         self.slider_coeff = Slider(
@@ -218,7 +188,6 @@ class SpeedCoefficientEditor:
             family='monospace', va='center', ha='left'
         )
 
-        # ── Status text ───────────────────────────────────────────────────────
         self.text_status = self.fig.text(
             0.5, _STA_Y,
             'Ready — click two waypoints to select a segment',
@@ -226,7 +195,6 @@ class SpeedCoefficientEditor:
             ha='center', va='center'
         )
 
-        # ── Buttons ───────────────────────────────────────────────────────────
         # Apply | Clear | [Flip arc]          Save & Close | Cancel
         bw  = 0.11
         gap = 0.010
@@ -253,8 +221,6 @@ class SpeedCoefficientEditor:
         self.fig.canvas.mpl_connect('button_press_event', self._on_click)
         plt.show()
         return self.result
-
-    # ── Drawing ───────────────────────────────────────────────────────────────
 
     def _draw_raceline(self):
         wg = np.array(self.waypoints_grid)
@@ -296,14 +262,12 @@ class SpeedCoefficientEditor:
         )
         self.fig.canvas.draw_idle()
 
-    # ── Arc helpers ───────────────────────────────────────────────────────────
-
     def _both_arcs(self):
         """Return (active_indices, inactive_indices) given current selection and flip state."""
         n    = len(self.waypoints_world)
         a, b = sorted(self.selected_indices)
-        arc_a = list(range(a, b + 1))                          # direct arc
-        arc_b = list(range(b, n)) + list(range(0, a + 1))     # wrap-around arc
+        arc_a = list(range(a, b + 1))
+        arc_b = list(range(b, n)) + list(range(0, a + 1))
         if not self.arc_flipped:
             return arc_a, arc_b
         else:
@@ -313,15 +277,12 @@ class SpeedCoefficientEditor:
         active_idx, other_idx = self._both_arcs()
         wg = np.array(self.waypoints_grid)
 
-        # Active arc
         active_pts = wg[active_idx]
         self.scatter_segment.set_offsets(active_pts[:, [1, 0]])
 
-        # Inactive arc (dim)
         other_pts = wg[other_idx]
         self.scatter_other_arc.set_offsets(other_pts[:, [1, 0]])
 
-        # Slider: average of active arc
         avg = float(np.mean([self.speed_coeffs[i] for i in active_idx]))
         self.slider_coeff.set_val(avg)
         self._update_coeff_text()
@@ -334,8 +295,6 @@ class SpeedCoefficientEditor:
             color='#aaaaff'
         )
         self.fig.canvas.draw_idle()
-
-    # ── Event handlers ────────────────────────────────────────────────────────
 
     def _on_click(self, event):
         if event.inaxes != self.ax or event.xdata is None:
@@ -369,8 +328,6 @@ class SpeedCoefficientEditor:
     def _on_slider_changed(self, _val):
         self._update_coeff_text()
 
-    # ── UI helpers ────────────────────────────────────────────────────────────
-
     def _set_status(self, msg, color='#aaaacc'):
         self.text_status.set_text(msg)
         self.text_status.set_color(color)
@@ -387,10 +344,7 @@ class SpeedCoefficientEditor:
             self.scatter_selected.set_offsets(np.empty((0, 2)))
         self.fig.canvas.draw_idle()
 
-    # ── Actions ───────────────────────────────────────────────────────────────
-
     def _flip_arc(self):
-        """Toggle between the two arcs defined by the two selected endpoints."""
         if len(self.selected_indices) < 2:
             self._set_status('⚠  Select two waypoints first, then flip.')
             self.fig.canvas.draw_idle()
@@ -438,8 +392,6 @@ class SpeedCoefficientEditor:
         self.result = False
         plt.close(self.fig)
 
-
-# ── Public API ────────────────────────────────────────────────────────────────
 
 def edit_speed_coefficients(occupancy_grid, waypoints_path, map_data=None):
     """Launch the speed coefficient editor. Returns True if saved, False if cancelled."""

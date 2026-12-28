@@ -6,10 +6,6 @@ from .constants import FREE, OCCUPIED, UNKNOWN
 
 
 def build_vis(occupancy_grid):
-    """
-    Converts the occupancy grid to an RGB uint8 image for display.
-    Paths and markers are drawn separately by the callers via matplotlib.
-    """
     vis = np.zeros((*occupancy_grid.shape, 3), dtype=np.uint8)
     vis[occupancy_grid == UNKNOWN] = [60, 60, 80]
     vis[occupancy_grid == FREE] = [230, 230, 245]
@@ -18,9 +14,6 @@ def build_vis(occupancy_grid):
 
 
 def show_grid(occupancy_grid, raw_raceline=None, smooth_raceline=None, waypoints=None):
-    """
-    Renders the occupancy grid with optional overlays.
-    """
     vis = build_vis(occupancy_grid)
 
     if raw_raceline and len(raw_raceline) >= 2:

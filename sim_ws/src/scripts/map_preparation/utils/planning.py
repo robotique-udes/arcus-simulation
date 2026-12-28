@@ -8,13 +8,7 @@ from .constants import OCCUPIED
 
 
 def brushfire_algo(occupancy_grid, use8CellWindow=True):
-    """
-    Fast brushfire distance map using OpenCV's distance transform.
-
-    Returns a float grid where larger values are farther from obstacles.
-    Values are shifted by +1 so obstacle-adjacent cells stay >= 2, matching
-    the scale expected by the original safety-cost logic.
-    """
+    """Distance-to-obstacle grid, shifted by +1 so obstacle neighbours stay >= 2 (safety-cost scale)."""
     _ = use8CellWindow  # retained for API compatibility
 
     if occupancy_grid.ndim != 2:
@@ -34,14 +28,7 @@ def a_star_algo(
     safety_penalty=None,
     turn_weight=0,
 ):
-    """
-    Finds the shortest, safest, and smoother path from start_pos to end_pos
-    using A* with brushfire-based safety and turn penalties.
-
-    Returns
-    -------
-    list of (row, col) or None if no path exists
-    """
+    """A* with brushfire safety and turn penalties: [(row, col)] or None."""
 
     row_count, col_count = occupancy_grid.shape
     occ_mask = occupancy_grid == OCCUPIED
@@ -176,16 +163,7 @@ def plan_full_path(
     start_pos,
     waypoints,
 ):
-    """
-    Runs A* on each consecutive pair of positions and concatenates the
-    resulting segments into one continuous closed-loop path.
-
-    Segment chain:  start_pos -> cp[0] -> cp[1] -> ... -> cp[-1] -> start_pos
-
-    Returns
-    -------
-    list of (row, col) or None if any segment has no solution
-    """
+    """A* through start -> checkpoints -> start, concatenated: [(row, col)] or None."""
     d_safe = np.clip(brushfire_grid.astype(np.float64), 1e-6, None)
     safety_penalty = safety_weight / (d_safe * d_safe)
 

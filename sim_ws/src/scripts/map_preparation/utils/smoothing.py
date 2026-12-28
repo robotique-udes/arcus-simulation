@@ -3,14 +3,7 @@ from scipy.interpolate import splprep, splev
 
 
 def smooth_path(path, smoothing_factor=None, num_points=None, closed=False):
-    """
-    Smooths a raw (row, col) path using a parametric cubic B-spline
-    (scipy splprep / splev).
-
-    Returns
-    -------
-    list of (float, float)  as (row, col) floats
-    """
+    """Cubic B-spline (splprep/splev) through (row, col) points; returns float (row, col)."""
     if len(path) < 4:
         print("[smooth_path] Path too short to smooth (need >= 4 points). Returning raw path.")
         return path

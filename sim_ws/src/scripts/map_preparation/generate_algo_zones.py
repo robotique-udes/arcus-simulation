@@ -1,13 +1,4 @@
-"""
-Interactive algorithm-zone drawer for occupancy maps.
-
-Workflow
---------
-1. Load latest (or forced) map YAML/PGM pair.
-2. Draw one or more polygons directly on the map.
-3. Assign either 'disparity' or 'pure_pursuit' to each polygon.
-4. Export polygon vertices to CSV in world coordinates (metres).
-"""
+"""Draw algorithm-zone polygons on the latest map and export them to CSV (world coordinates, m)."""
 
 import csv
 import os
@@ -18,12 +9,7 @@ from utils.ui_algo_specifier import pick_algo_zones
 
 
 def save_algo_zones_csv(polygons_grid, origin, resolution, height, output_no_ext):
-    """
-    Save polygons to CSV using world-space coordinates in metres.
-
-    CSV schema:
-        polygon_id,vertex_index,x,y,algorithm
-    """
+    """CSV columns: polygon_id,vertex_index,x,y,algorithm (m)."""
     os.makedirs(os.path.dirname(output_no_ext), exist_ok=True)
     csv_path = output_no_ext + ".csv"
 
@@ -41,11 +27,9 @@ def save_algo_zones_csv(polygons_grid, origin, resolution, height, output_no_ext
 
 
 def run():
-    # Map files
     map_folder: str = "slam_maps"
     forced_map_basename: str = ""
 
-    # Output
     csv_folder: str = "saved/"
     csv_name: str = "algos"
 

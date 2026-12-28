@@ -8,13 +8,7 @@ from .viz import build_vis
 
 
 def pick_spline_control_points(occupancy_grid, start_pos):
-    """
-    Opens an interactive map window to manually define raceline control points.
-
-    Returns
-    -------
-    list of (row, col) | None
-    """
+    """Manual raceline control points: [(row, col)] or None."""
     vis = build_vis(occupancy_grid)
 
     fig, ax = plt.subplots(figsize=(14, 11))

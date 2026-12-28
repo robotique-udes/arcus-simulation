@@ -6,16 +6,7 @@ from .viz import build_vis
 
 
 def pick_waypoints(occupancy_grid, start_pos):
-    """
-    Opens an interactive map window where the user places intermediate
-    checkpoints around the track and optionally moves the start/finish point.
-
-    Returns
-    -------
-    tuple( list of (row, col), (row, col) ) | dict | None
-        Returns a dict with action="import_last" when the user requests
-        importing the most recent saved raceline.
-    """
+    """Place checkpoints and move start/finish: (checkpoints, start), {action: import_last} or None."""
     vis = build_vis(occupancy_grid)
 
     fig, ax = plt.subplots(figsize=(14, 11))

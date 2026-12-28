@@ -21,6 +21,5 @@ def generate_launch_description():
         name='socket_adapter',
         parameters=[os.path.join(get_package_share_directory('socket_adapter'), 'config', 'foxglove_adapter.yaml')]
     )
-    # === Finalize ===
     ld.add_action(socket_node)
     return ld

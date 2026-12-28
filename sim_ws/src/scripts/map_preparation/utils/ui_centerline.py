@@ -24,14 +24,12 @@ def tune_centerline(occupancy_grid):
 
     scatter = ax.scatter([], [], c="red", s=2)
 
-    # ---------------- STATE ----------------
     state = {
         "points": [],
         "confirmed": False,
         "cancelled": False,
     }
 
-    # ---------------- SLIDERS ----------------
     ax_tol = plt.axes([0.15, 0.15, 0.65, 0.03], facecolor="#1f1f38")
     ax_clear = plt.axes([0.15, 0.10, 0.65, 0.03], facecolor="#1f1f38")
     ax_close = plt.axes([0.15, 0.05, 0.65, 0.03], facecolor="#1f1f38")
@@ -44,7 +42,6 @@ def tune_centerline(occupancy_grid):
         s.label.set_color("white")
         s.valtext.set_color("white")
 
-    # ---------------- BUTTONS ----------------
     ax_conf = plt.axes([0.60, 0.01, 0.18, 0.045])
     btn_conf = Button(ax_conf, "Confirm centerline", color="#22224a", hovercolor="#3333aa")
     btn_conf.label.set_color("white")
@@ -53,7 +50,6 @@ def tune_centerline(occupancy_grid):
     btn_cancel = Button(ax_cancel, "Cancel", color="#3a1f1f", hovercolor="#5a2a2a")
     btn_cancel.label.set_color("white")
 
-    # ---------------- CORE PIPELINE ----------------
     def compute():
         tol = s_tol.val
         clear = s_clear.val
@@ -72,7 +68,6 @@ def tune_centerline(occupancy_grid):
         pts = np.column_stack(np.nonzero(skeleton))
         return pts
 
-    # ---------------- UPDATE ----------------
     def update(_=None):
         pts = compute()
         state["points"] = pts
@@ -84,7 +79,6 @@ def tune_centerline(occupancy_grid):
 
         fig.canvas.draw_idle()
 
-    # ---------------- BUTTON CALLBACKS ----------------
     def on_confirm(_):
         if len(state["points"]) == 0:
             print("No centerline to confirm.")
@@ -96,7 +90,6 @@ def tune_centerline(occupancy_grid):
         state["cancelled"] = True
         plt.close(fig)
 
-    # ---------------- HOOKS ----------------
     s_tol.on_changed(update)
     s_clear.on_changed(update)
     s_close.on_changed(update)
@@ -104,12 +97,10 @@ def tune_centerline(occupancy_grid):
     btn_conf.on_clicked(on_confirm)
     btn_cancel.on_clicked(on_cancel)
 
-    # initial draw
     update()
 
     plt.show()
 
-    # ---------------- RETURN ----------------
     if state["cancelled"]:
         return None
 
@@ -121,12 +112,7 @@ def tune_centerline(occupancy_grid):
 
 
 def pick_centerline_route(occupancy_grid, centerline):
-    """
-    Lets the user pick ordered route anchors on top of the tuned centerline.
-
-    The returned anchors are later snapped to the nearest skeleton pixels and
-    stitched into a closed route through the centerline graph.
-    """
+    """Pick ordered route anchors on the centerline (snapped to the skeleton later)."""
     if centerline is None or len(centerline) < 2:
         return None
 
@@ -298,7 +284,6 @@ def prune_skeleton(skeleton, iterations=10):
     """Remove spur branches by iteratively deleting endpoint pixels."""
     skel = skeleton.copy()
     for _ in range(iterations):
-        # Count 8-connected neighbors for each skeleton pixel
         neighbors = sum(
             np.roll(np.roll(skel, i, 0), j, 1)
             for i in (-1, 0, 1) for j in (-1, 0, 1)

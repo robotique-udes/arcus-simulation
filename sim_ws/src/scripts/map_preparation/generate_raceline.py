@@ -1,13 +1,4 @@
-"""
-Authors: Ramtin B. Meidani, Charles McCabe
-Refactored into modular files.
-
-Workflow
---------
-1. Open an interactive window to place waypoints, or use manual spline mode.
-2. Plan a full loop raceline.
-3. Smooth and export (x, y) CSV in metres.
-"""
+"""Authors: Ramtin B. Meidani, Charles McCabe"""
 
 import os
 
@@ -71,7 +62,6 @@ def run():
         print(f"  YAML: {yaml_file}")
         print(f"  PGM : {pgm_file}")
 
-    # Load map
     full_yaml_path = os.path.join(cfg.map_folder, yaml_file)
     full_pgm_path = os.path.join(cfg.map_folder, pgm_file)
 

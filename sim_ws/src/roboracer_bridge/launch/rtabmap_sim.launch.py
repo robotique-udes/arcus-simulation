@@ -1,22 +1,4 @@
-"""RTAB-Map on the simulated ZED X, with the car's localization stack.
-
-Starts the sim and bridge (roboracer_sim_bridge.launch.py) in ZED mode, then arcus-3D's
-arcus_localization, the same launch the real car runs (arcus-onboard): an EKF on the wheel
-odometry, IMU and ZED orientation owns odom -> base_link, and RTAB-Map on the RGB-D stream
-owns map -> odom. With arcus_description, the TF tree is the car's.
-
-Without arcus_localization installed, the older setup runs instead: odometry is the emulated
-ZED VIO (/zed/zed_node/odom, odom -> zed_camera_link), and RTAB-Map publishes map -> odom.
-
-Sensor noise is on by default, so the ZED odometry drifts and loop closure has something to
-correct. Compare RTAB-Map's map -> base_link with /ground_truth/odom (frame "world"; the
-static world -> map TF puts both in one tree).
-
-  ros2 launch roboracer_bridge rtabmap_sim.launch.py track:=red_bull_ring
-  ros2 launch roboracer_bridge rtabmap_sim.launch.py localization:=true   # reuse the saved map
-
-Every roboracer_sim_bridge.launch.py argument (track, viewer, rviz, params_file, ...) works here too.
-"""
+"""Sim + bridge in ZED mode + arcus_localization (EKF + RTAB-Map); takes every bridge launch argument."""
 
 from __future__ import annotations
 
@@ -94,9 +76,7 @@ def _launch_setup(context, *_args, **_kwargs):
         "zed_publish_map_tf": "false",  # map -> odom is RTAB-Map's
         "publish_clock": "true" if use_sim_time else "false",
     }
-    # Launch configurations are shared with the included launch: any bridge argument given on
-    # the command line (track, viewer, rviz, params_file, ...) reaches it as is. Declaring one
-    # here with an empty default would override the bridge launch's own default.
+    # Bridge args given on the command line reach the included launch as is: don't redeclare them here.
     bridge_args["sensor_noise"] = LaunchConfiguration("sensor_noise").perform(context)
 
     bridge = IncludeLaunchDescription(
@@ -110,7 +90,6 @@ def _launch_setup(context, *_args, **_kwargs):
         pkg_share, "config", "rtabmap_sim.yaml"
     )
     params_file = os.path.abspath(os.path.expanduser(params_file))
-    # Set here because they follow launch arguments; everything else is in the YAML.
     overrides = {
         "use_sim_time": use_sim_time,
         "database_path": database,
@@ -134,7 +113,7 @@ def _launch_setup(context, *_args, **_kwargs):
         output="screen",
         parameters=parameters,
         remappings=remappings,
-        # A new map every run unless localizing in the saved one.
+        # -d: delete the database, so mapping starts a new map
         arguments=[] if localization else ["-d"],
     )
 

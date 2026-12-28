@@ -1,4 +1,3 @@
-"""Launch RoboRacer Sim worker and the ROS 2 bridge node together."""
 
 from __future__ import annotations
 
@@ -70,7 +69,6 @@ def _car_urdf(uv_bin: str, sim_dir: str, pkg_dir: str, env: dict) -> str | None:
 
 
 def _arcus_description_launch() -> str | None:
-    """arcus-3D's shared robot model (arcus_description), the one arcus-onboard runs on the car."""
     try:
         share = get_package_share_directory("arcus_description")
     except Exception:
@@ -132,11 +130,7 @@ def _launch_setup(context, *_args, **_kwargs):
     )
 
     zed = _arg_or_yaml(context, "zed", params, "zed_enable", False)
-    # The car's own robot model: arcus_description publishes base_link -> imu_link, the ZED
-    # mount and the ZED frames, exactly as on the car, so the bridge leaves them alone. The
-    # camera then hangs below base_link, so the ZED cannot own odom -> camera_link (the
-    # camera-rooted tree of the wrapper's default) nor map -> odom: odom -> base_link comes
-    # from the bridge (/odom) or an EKF (arcus_localization), map -> odom from RTAB-Map.
+    # arcus_description owns the camera mount, so the ZED can't own odom or map TF (see arcus-documentation).
     description = _arcus_description_launch() if _truthy(context, "robot_model") else None
     if description is not None and zed and (zed_publish_tf or zed_publish_map_tf):
         print(
@@ -144,9 +138,7 @@ def _launch_setup(context, *_args, **_kwargs):
             "(odom -> base_link from the bridge or an EKF, map -> odom from RTAB-Map)"
         )
         zed_publish_tf = zed_publish_map_tf = False
-    # map -> odom from the true pose when nothing else owns it. Auto (empty): on with the car's
-    # model, where the ZED's map -> odom is off, as long as the bridge owns odom -> base_link.
-    # rtabmap_sim.launch.py turns it off (RTAB-Map owns map -> odom).
+    # Empty = auto: fixed map -> odom from the bridge with the car model, if the bridge owns odom -> base_link.
     publish_odom_tf = _truthy(context, "publish_odom_tf")
     raw_map_tf = LaunchConfiguration("publish_map_tf").perform(context).strip().lower()
     if raw_map_tf == "":
@@ -154,7 +146,6 @@ def _launch_setup(context, *_args, **_kwargs):
     else:
         publish_map_tf = raw_map_tf in ("true", "1", "yes")
     if zed:
-        # ZED X mode: stereo pair + depth replace the mono camera.
         camera = True
         camera_width = LaunchConfiguration("zed_width").perform(context)
         camera_height = LaunchConfiguration("zed_height").perform(context)
@@ -251,10 +242,7 @@ def _launch_setup(context, *_args, **_kwargs):
     )
 
     actions = [sim_process, bridge_node]
-    # robot_state_publisher throttles the joint TFs to publish_frequency (default 20 Hz; even at
-    # 500 Hz it still drops about a third of them), while the bridge publishes /joint_states and
-    # odom -> base_link at the sim's control rate (50 Hz): RViz then drew the wheels from an
-    # older car pose and they trailed the chassis. ignore_timestamp publishes on every message.
+    # robot_state_publisher throttles joint TFs (20 Hz) and the wheels trail the car in RViz: publish them all.
     if description is not None:
         actions.append(
             IncludeLaunchDescription(

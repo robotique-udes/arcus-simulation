@@ -1,4 +1,3 @@
-# edit_speed_coefficients.py
 from utils.ui_speed_coefficient import edit_speed_coefficients
 from utils.map_io import find_latest_map_pair, pgm_opener, yaml_opener
 from utils.grid_utils import grid_generator

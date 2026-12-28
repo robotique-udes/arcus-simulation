@@ -1,17 +1,4 @@
-"""ROS-free pieces of the ZED X emulation: frames, intrinsics, clouds, poses.
-
-Formats follow stereolabs/zed-ros2-wrapper (zed_components) and the ZED X entry of
-stereolabs/zed-ros2-description (urdf/zed_macro.urdf.xacro):
-
-* Images are rectified pinhole views: ``plumb_bob`` with five zero coefficients,
-  identity R, right P[3] = -fx * baseline.
-* Depth is 32FC1 metres along the optical axis. +inf = too far, -inf = too close,
-  NaN = no measurement.
-* Point clouds use ROS axes (x forward, y left, z up) in ``<cam>_left_camera_frame``,
-  with fields x, y, z, rgb (all FLOAT32, 16-byte points). ``rgb`` holds the
-  B, G, R, A bytes (the SDK's XYZBGRA layout). Organized, ``is_dense = false``,
-  invalid points are NaN.
-"""
+"""ROS-free ZED X emulation; formats follow zed-ros2-wrapper (see arcus-documentation)."""
 
 from __future__ import annotations
 
@@ -35,7 +22,6 @@ POINT_CLOUD_SIZES = {"COMPACT": (448, 256), "REDUCED": (224, 128)}
 
 @dataclass(frozen=True)
 class ZedFrames:
-    """Frame IDs exactly as the wrapper names them for ``camera_name``."""
 
     camera_name: str = "zed"
 
@@ -87,8 +73,7 @@ def zed_static_transforms(
 
 
 def imu_transform(frames: ZedFrames) -> tuple[str, str, tuple[float, float, float], tuple[float, float, float, float]]:
-    """left camera -> IMU. The real wrapper reads this from factory calibration;
-    the sim puts the IMU at the camera center."""
+    """left camera -> IMU: the real wrapper uses factory calibration; the sim puts the IMU at the camera center."""
     return (
         frames.left,
         frames.imu,
@@ -101,17 +86,9 @@ def camera_link_from_lens_midpoint(
     lens_midpoint_xyz: Sequence[float],
     quat_xyzw: Sequence[float] = (0.0, 0.0, 0.0, 1.0),
 ) -> np.ndarray:
-    """base -> zed_camera_link offset, given the point midway between the lenses.
-
-    vehicle.xml puts the ``zed`` camera at the lens midpoint; the URDF puts that
-    point at camera_link + (optical_offset_x, 0, height / 2), in the camera's
-    own frame (``quat_xyzw``: its orientation in base_link, ROS body axes).
-    """
+    """base -> zed_camera_link, from the lens midpoint (vehicle.xml) and the URDF offsets."""
     p = np.asarray(lens_midpoint_xyz, dtype=np.float64)
     return p - quat_to_mat(quat_xyzw) @ np.array([ZEDX_OPTICAL_OFFSET_X, 0.0, ZEDX_HALF_HEIGHT])
-
-
-# ---------------------------------------------------------------- intrinsics
 
 
 @dataclass(frozen=True)
@@ -131,7 +108,6 @@ class Intrinsics:
 
 
 def camera_info_fields(intr: Intrinsics, baseline: float = 0.0, right: bool = False) -> dict:
-    """CameraInfo fields as the wrapper fills them for rectified images."""
     tx = -intr.fx * baseline if right else 0.0
     return {
         "width": intr.width,
@@ -142,9 +118,6 @@ def camera_info_fields(intr: Intrinsics, baseline: float = 0.0, right: bool = Fa
         "r": [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
         "p": [intr.fx, 0.0, intr.cx, tx, 0.0, intr.fy, intr.cy, 0.0, 0.0, 0.0, 1.0, 0.0],
     }
-
-
-# ---------------------------------------------------------------- images, depth, clouds
 
 
 def rgb_to_bgra(rgb: np.ndarray) -> np.ndarray:
@@ -180,10 +153,7 @@ def sample_grid(width: int, height: int, out_w: int, out_h: int) -> tuple[np.nda
 def depth_to_points(
     depth: np.ndarray, intr: Intrinsics, u: np.ndarray, v: np.ndarray
 ) -> np.ndarray:
-    """Back-project sampled pixels into ROS camera axes (x fwd, y left, z up).
-
-    Returns (len(v), len(u), 3) float32; non-finite depths give NaN points.
-    """
+    """Back-project to ROS camera axes; returns (len(v), len(u), 3) float32, NaN where depth is not finite."""
     z = depth[np.ix_(v, u)].astype(np.float32)
     valid = np.isfinite(z)
     z = np.where(valid, z, np.nan)
@@ -203,9 +173,6 @@ def pack_xyz_bgra(points: np.ndarray, bgra: np.ndarray) -> bytes:
     out[..., :3] = np.ascontiguousarray(points, dtype=np.float32).view(np.uint32)
     out[..., 3] = np.ascontiguousarray(bgra, dtype=np.uint8).view(np.uint32)[..., 0]
     return out.tobytes()
-
-
-# ---------------------------------------------------------------- poses
 
 
 def quat_to_mat(q_xyzw: Sequence[float]) -> np.ndarray:
@@ -269,13 +236,7 @@ def yaw_only(t: np.ndarray) -> np.ndarray:
 
 @dataclass
 class ZedPoseState:
-    """Camera-link poses the way the ZED positional tracking reports them.
-
-    The map frame starts at the first camera-link pose, gravity aligned (ZED
-    initial_base_pose = 0). ``pose`` is the corrected map pose (truth here:
-    area memory and loop closure assumed to work). ``odom`` is the VIO pose,
-    equal to ``pose`` unless a drifting base pose is given. map->odom ties them.
-    """
+    """ZED positional tracking: map starts at the first camera pose; pose = truth, odom = VIO."""
 
     base_to_camera: np.ndarray
     world_to_map: np.ndarray | None = None
@@ -305,9 +266,6 @@ def camera_twist(
     return r.T @ v, r.T @ w
 
 
-# ---------------------------------------------------------------- scheduling
-
-
 class RateGate:
     """Fires at an average of ``hz`` on irregular ticks (0 = every tick)."""
 
@@ -328,10 +286,7 @@ class RateGate:
 
 
 def render_views(left: bool, right: bool, depth: bool, point_cloud: bool) -> list[str]:
-    """Sim views (render passes) the enabled ZED streams need.
-
-    The point cloud is built from the left depth and coloured from the left image.
-    """
+    """Render passes the enabled streams need (the cloud needs left depth and left image)."""
     views = []
     if left or point_cloud:
         views.append("left")

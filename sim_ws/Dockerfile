@@ -1,15 +1,9 @@
 FROM ros:jazzy
 SHELL ["/bin/bash", "-c"]
 
-# -----------------------------
-# Setup ROS environment in bashrc
-# -----------------------------
 RUN echo "source /opt/ros/$ROS_DISTRO/setup.bash" >> ~/.bashrc
 RUN echo "if [ -f /sim_ws/install/setup.bash ]; then source /sim_ws/install/setup.bash; fi" >> ~/.bashrc
 
-# -----------------------------
-# Install dependencies
-# -----------------------------
 RUN apt-get -o Acquire::ForceIPv4=true update --fix-missing
 
 RUN apt-get update && apt-get install -y \
@@ -86,8 +80,5 @@ RUN sed -i 's/#force_color_prompt=yes/force_color_prompt=yes/' ~/.bashrc && \
     sed -i '/if \[ "$color_prompt" = yes \]; then/,/else/ s/\[01;32m\\\]/[01;35m\\]/; /if \[ "$color_prompt" = yes \]; then/,/else/ s/\[01;34m\\\]/[01;36m\\]/' ~/.bashrc
 
 
-# -----------------------------
-# Setup entrypoint
-# -----------------------------
 ENTRYPOINT ["/sim_ws/src/scripts/entrypoint.sh"]
 CMD ["bash"]

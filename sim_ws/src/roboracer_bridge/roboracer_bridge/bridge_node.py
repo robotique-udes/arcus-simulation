@@ -1,4 +1,3 @@
-"""ROS 2 bridge node connecting RoboRacer Sim to standard ROS 2 topics."""
 
 from __future__ import annotations
 
@@ -48,7 +47,6 @@ def make_camera_info(
     height: int,
     fovy_deg: float,
 ) -> CameraInfo:
-    """Build a pinhole ``CameraInfo`` message from vertical FOV in degrees."""
     fy = float(height) / (2.0 * math.tan(math.radians(fovy_deg) / 2.0))
     fx = fy
     cx = float(width) / 2.0
@@ -68,7 +66,6 @@ def make_camera_info(
 
 
 class RoboRacerBridgeNode(Node):
-    """Full bidirectional ROS 2 bridge for RoboRacer Sim."""
 
     def __init__(self) -> None:
         super().__init__("roboracer_bridge")
@@ -90,11 +87,9 @@ class RoboRacerBridgeNode(Node):
         self.declare_parameter("camera_link_frame", "zed_camera_link")
         self.declare_parameter("camera_optical_frame", "zed_camera_optical_frame")
 
-
         self.declare_parameter("publish_tf", True)
         self.declare_parameter("publish_clock", False)
 
-        # Sensor imperfections (see sensor_model.py). /ground_truth/odom stays exact.
         self.declare_parameter("enable_sensor_noise", False)
         self.declare_parameter("noise_seed", 0)  # same seed => same biases each run; -1 => random
         self.declare_parameter("ground_truth_frame", "map")
@@ -110,29 +105,20 @@ class RoboRacerBridgeNode(Node):
         self.declare_parameter("imu_accel_bias_std", imu_defaults.accel_bias_std)
         self.declare_parameter("imu_orientation_noise_std", imu_defaults.orientation_noise_std)
 
-        # Latency, in seconds of wall time: commands reach the sim late and
-        # sensor messages are published late (stamped when they were captured).
-        # odom -> base_link from /odom (off when an EKF owns it, e.g. arcus_localization)
+        # Latency in wall-time seconds; delayed sensor messages keep their capture stamp.
         self.declare_parameter("publish_odom_tf", True)
-        # map -> odom for running without a localization stack: fixed (the odom frame is the
-        # sim world), so the drift of /odom shows in map -> base_link too. Only while the
-        # bridge also owns odom -> base_link; leave it off when RTAB-Map, a particle filter
-        # or the ZED owns map -> odom.
+        # Fixed map -> odom, for running without localization; off when something else owns it.
         self.declare_parameter("publish_map_tf", False)
-        # The robot URDF (arcus_description) has base_link -> imu_link and the camera mount:
-        # robot_state_publisher publishes them, not the bridge.
         self.declare_parameter("mounts_from_description", False)
         self.declare_parameter("cmd_delay_sec", 0.0)
         self.declare_parameter("sensor_delay_sec", 0.0)
 
-        # ZED X emulation: zed-ros2-wrapper topics (needs the worker's --stereo frames).
         zed_defaults = ZedConfig()
         self.declare_parameter("zed_enable", False)
         for name, default in vars(zed_defaults).items():
             if name in ("base_frame", "odom_frame", "odom_in_world"):
                 continue  # shared with the bridge's own frames, or set by the bridge
             self.declare_parameter(f"zed_{name}", default)
-        # ZED visual-inertial odometry drift (used when enable_sensor_noise is on)
         self.declare_parameter("zed_vio_linear_noise_std", 0.01)
         self.declare_parameter("zed_vio_speed_scale_error", 0.005)
         self.declare_parameter("zed_vio_yaw_rate_noise_std", 0.005)
@@ -206,17 +192,14 @@ class RoboRacerBridgeNode(Node):
                     if name not in ("base_frame", "odom_frame", "odom_in_world")
                 },
             )
-            # The bridge's odom (odom -> base_link from /odom) is the sim world: put the
-            # ZED's odom there too, so path_odom lines up with path_map and the car.
+            # The bridge's odom frame is the sim world: express the ZED odom there too.
             zed_cfg.odom_in_world = (
                 not zed_cfg.publish_tf and bool(self.get_parameter("publish_odom_tf").value)
             )
-        # The ZED owns odom -> camera_link when its TF is on: the bridge must not
-        # also publish odom -> base_link (two parents for one tree).
+        # One parent per frame: when the ZED owns odom TF, the bridge must not publish odom -> base_link.
         self._zed_owns_odom_tf = zed_cfg is not None and zed_cfg.publish_tf
         if zed_cfg is not None:
-            # The ZED map starts at the car's first pose, so ground truth (sim world
-            # coordinates) gets its own frame; world -> map is published on the first frame.
+            # The ZED map starts at the first camera pose, so ground truth goes in its own world frame.
             self._ground_truth_frame = zed_cfg.world_frame
             self._map_frame = zed_cfg.map_frame
         if self._publish_map_tf and not (self._publish_odom_tf and not self._zed_owns_odom_tf):
@@ -227,7 +210,6 @@ class RoboRacerBridgeNode(Node):
 
         sensor_qos = QoSPresetProfiles.SENSOR_DATA.value
 
-        # Publishers
         self._odom_pub = self.create_publisher(Odometry, "/odom", 20)
         self._ground_truth_pub = self.create_publisher(Odometry, "/ground_truth/odom", 20)
         self._imu_pub = self.create_publisher(Imu, "/imu/data", sensor_qos)
@@ -235,7 +217,6 @@ class RoboRacerBridgeNode(Node):
         self._scan_pub = (
             self.create_publisher(LaserScan, "/scan", sensor_qos) if self._lidar_enabled else None
         )
-        # Legacy mono camera topics (replaced by /zed/zed_node/* in ZED mode)
         self._rgb_pub = self._rgb_info_pub = self._depth_pub = self._depth_info_pub = None
         if not self._zed_enabled:
             self._rgb_pub = self.create_publisher(Image, "/camera/rgb/image_raw", sensor_qos)
@@ -259,8 +240,7 @@ class RoboRacerBridgeNode(Node):
         self._static_tf_broadcaster = (
             StaticTransformBroadcaster(self) if self._publish_tf else None
         )
-        # Sensor mounts come from the sim's car model (vehicle.xml) with the first
-        # frame; the static TFs are published then.
+        # Sensor mounts arrive with the first frame (from vehicle.xml); static TFs are sent then.
         self._mounts: dict[str, Any] | None = None
 
         self._zed: ZedPublisher | None = None
@@ -291,7 +271,6 @@ class RoboRacerBridgeNode(Node):
                 imu_noise=imu,
             )
 
-        # Subscriptions & Services
         drive_topic = str(self.get_parameter("drive_topic").value)
         self.create_subscription(AckermannDriveStamped, drive_topic, self._on_drive, 10)
         if bool(self.get_parameter("enable_cmd_vel").value):
@@ -303,7 +282,6 @@ class RoboRacerBridgeNode(Node):
         self.create_subscription(Empty, "/roboracer/reset", self._on_reset_msg, 10)
         self.create_service(Trigger, "/roboracer/reset", self._on_reset_srv)
 
-        # TCP client state
         self._sock_lock = threading.Lock()
         self._sock: socket.socket | None = None
         self._stop_event = threading.Event()
@@ -327,7 +305,6 @@ class RoboRacerBridgeNode(Node):
         )
 
     def _publish_static_transforms(self, mounts: dict[str, Any]) -> None:
-        """base_link -> imu_link / laser / camera, as mounted on the sim's car model."""
         assert self._static_tf_broadcaster is not None
         now = self.get_clock().now().to_msg()
         transforms: list[TransformStamped] = []
@@ -390,7 +367,6 @@ class RoboRacerBridgeNode(Node):
             return False
 
     def _send_drive(self, steering: float, speed: float) -> None:
-        """Send a drive command through the command delay line."""
         command = {"type": "drive", "steering": float(steering), "speed": float(speed)}
         self._cmd_delay.schedule(lambda: self._send_to_sim(command))
 
@@ -537,13 +513,7 @@ class RoboRacerBridgeNode(Node):
         return odom
 
     def _map_to_odom(self) -> np.ndarray | None:
-        """Fixed map -> odom: no localization corrects the drift of /odom.
-
-        /odom starts at (and re-syncs to, after a reset or placement) the true pose in sim
-        world coordinates, so odom is the sim world. Without the ZED, map is the sim world too
-        (identity). With it, map starts at the first camera pose (world -> map is published
-        then), so this waits for that first camera frame.
-        """
+        """odom is the sim world, so map -> odom is the fixed map_T_world (None until known)."""
         if not self._publish_map_tf:
             return None
         if self._zed is None:
@@ -572,14 +542,12 @@ class RoboRacerBridgeNode(Node):
                 + ", ".join(f"{k} {[round(v, 4) for v in m['xyz']]}" for k, m in mounts.items())
             )
 
-        # 1. Ground truth (always exact; for measuring localization error)
         self._ground_truth_pub.publish(
             self._make_odometry(
                 stamp, self._ground_truth_frame, self._base_frame, pos, true_q, v_body, w_body
             )
         )
 
-        # 2. Odometry: drifting wheel odometry, or exact when noise is off
         if self._odom_model is not None:
             est = self._odom_model.update(sim_time, pos, true_q, v_body, w_body)
             odom_pos, odom_q = est.position, est.orientation_xyzw
@@ -601,7 +569,6 @@ class RoboRacerBridgeNode(Node):
             )
         self._odom_pub.publish(odom)
 
-        # 3. Dynamic TF (odom -> base_link), from the same pose as /odom
         if (
             self._tf_broadcaster is not None
             and self._publish_odom_tf
@@ -640,7 +607,6 @@ class RoboRacerBridgeNode(Node):
                 transforms.append(m)
             self._tf_broadcaster.sendTransform(transforms)
 
-        # 4. IMU
         imu = Imu()
         imu.header.stamp = stamp
         imu.header.frame_id = self._imu_frame
@@ -667,7 +633,6 @@ class RoboRacerBridgeNode(Node):
         imu.linear_acceleration.z = float(accel[2])
         self._imu_pub.publish(imu)
 
-        # 4. Joint States
         joints = header.get("joints")
         if joints is not None:
             js = JointState()
@@ -677,7 +642,6 @@ class RoboRacerBridgeNode(Node):
             js.velocity = [float(v) for v in joints["velocities"]]
             self._joint_pub.publish(js)
 
-        # 5. 2-D LiDAR
         lidar_meta = header.get("lidar")
         if lidar_meta is not None and self._scan_pub is not None:
             off = int(lidar_meta["offset"])
@@ -696,7 +660,6 @@ class RoboRacerBridgeNode(Node):
             scan.ranges = ranges.tolist()
             self._scan_pub.publish(scan)
 
-        # 6. RGB Camera
         if self._zed is not None:
             self._zed.publish_imu(stamp, sim_time, pos, true_q, w_body, a_body)
             if header.get("zed_frame") is not None:
@@ -724,7 +687,6 @@ class RoboRacerBridgeNode(Node):
                 )
             )
 
-        # 7. Depth Camera
         depth_meta = header.get("depth")
         if depth_meta is not None and self._depth_pub is not None:
             off = int(depth_meta["offset"])
@@ -747,7 +709,6 @@ class RoboRacerBridgeNode(Node):
                 )
             )
 
-        # 8. Telemetry & Speed
         telemetry = header.get("telemetry")
         if telemetry is not None:
             telem_msg = String()

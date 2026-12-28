@@ -1,13 +1,6 @@
 #!/usr/bin/env python3
 
-"""
-Clean a ROS2 bag by removing map->odom TFs and fixing relative timestamps.
-
-Usage:
-    python3 fix_bag_time.py <input_bag> [output_bag]
-
-If output_bag is not specified, it defaults to <input_bag>_clean.
-"""
+"""Drop map->odom TFs and fix relative timestamps. Usage: fix_bag_for_simu.py <in_bag> [out_bag, default <in_bag>_clean]"""
 
 import argparse
 import sys

@@ -8,7 +8,6 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   add_compile_options(-Wall -Wextra -Wpedantic)
 endif()
 
-# Find dependencies
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(nav_msgs REQUIRED)
@@ -18,7 +17,6 @@ find_package(arcus_msgs REQUIRED)
 find_package(std_srvs REQUIRED)
 find_package(std_msgs REQUIRED)
 
-# Qt auto-processing
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
@@ -27,7 +25,6 @@ include_directories(
   ui/include
 )
 
-# Optional: custom UI generation (keep if needed)
 add_custom_command(
     OUTPUT ${CMAKE_BINARY_DIR}/ui_generated
     COMMAND bash ${CMAKE_SOURCE_DIR}/ui/generate_ui.sh
@@ -36,7 +33,6 @@ add_custom_command(
 )
 add_custom_target(run_generate_ui ALL DEPENDS ${CMAKE_BINARY_DIR}/ui_generated)
 
-# Executable
 add_executable(main_gui src/gui.cpp
     src/MainWindow.cpp
     src/QWidget/QExampleWidget/QExampleWidget.cpp
@@ -53,13 +49,10 @@ add_executable(main_gui src/gui.cpp
     src/Global/Helper/QParamSlider/QParamSlider.cpp
 )
 
-# ROS2 dependencies
 ament_target_dependencies(main_gui rclcpp nav_msgs std_msgs std_srvs arcus_msgs ackermann_msgs)
 
-# Qt6 linking (plain style, no PRIVATE keyword)
 target_link_libraries(main_gui Qt6::Core Qt6::Widgets)
 
-# Qt target properties
 set_target_properties(main_gui PROPERTIES AUTOMOC ON AUTORCC ON)
 
 install(TARGETS main_gui

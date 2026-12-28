@@ -3,32 +3,26 @@ from dataclasses import dataclass, field
 
 @dataclass(frozen=True)
 class RacelineConfig:
-    # Map files
     map_folder: str = "slam_maps"
     forced_map_basename: str = ""
 
-    # Output
     csv_folder: str = "saved/"
     csv_name: str = "waypoints"
 
     # Default start / finish position (world coordinates in metres)
     start_world: list[float] = field(default_factory=lambda: [0.0, 0.0])
 
-    # A* tuning
     safety_weight: float = 100
     turn_weight: float = 0.0
 
     # Raceline mode: "astar", "astar_no_min_curvature", "min_curvature" or "manual_spline"
     raceline_mode: str = "min_curvature"
 
-    # Manual spline settings
     manual_spline_smoothing: float = 8.0
     manual_spline_points: int = 1200
 
-    # A* smoothing factor
     smoothing_factor: float = 8000.0
 
-    # Optional post-A* drag editor
     enable_drag_edit: bool = True
     drag_handle_stride: int = 2
     drag_smoothing_factor: float = 4000.0

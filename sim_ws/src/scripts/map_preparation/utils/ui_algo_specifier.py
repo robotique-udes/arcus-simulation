@@ -6,25 +6,7 @@ from .viz import build_vis
 
 
 def pick_algo_zones(occupancy_grid):
-    """
-    Open an interactive map window to draw one or more polygons and assign an algorithm.
-
-    Controls
-    --------
-    - Left-click on map: add a vertex to the current polygon.
-    - Right-click on map: undo last vertex in the current polygon.
-    - Choose either 'disparity' or 'pure_pursuit' from the selector.
-    - New Polygon button: commit current polygon (min 3 vertices) and start a new one.
-    - Save button: commit current polygon if valid and exit with all polygons.
-    - Cancel button: discard and exit.
-
-    Returns
-    -------
-    list[dict] | None
-        Polygons represented as dictionaries:
-        {"points": [(row, col), ...], "algorithm": str}
-        Returns None when cancelled or when nothing valid is drawn.
-    """
+    """Draw polygons with an algorithm: [{points: [(row, col)], algorithm}] or None (controls in arcus-documentation)."""
     vis = build_vis(occupancy_grid)
 
     fig, ax = plt.subplots(figsize=(14, 11))
